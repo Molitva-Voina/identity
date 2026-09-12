@@ -1,0 +1,12 @@
+model UserPreference {
+  userId               BigInt   @id @map("user_id") @db.BigInt
+  notificationsEnabled Boolean  @default(true) @map("notifications_enabled")
+  locale               String   @default("ru") @db.VarChar(16)
+  timezone             String   @default("Europe/Moscow") @db.VarChar(64)
+  updatedAt            DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+  @@schema("identity")
+}

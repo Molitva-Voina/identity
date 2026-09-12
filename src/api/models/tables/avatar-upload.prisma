@@ -1,0 +1,19 @@
+model AvatarUpload {
+  id                  String             @id @default(uuid()) @db.Uuid
+  userId              BigInt             @map("user_id") @db.BigInt
+  stagingStorageKey   String             @unique(map: "uq_identity_avatar_uploads_staging_key") @map("staging_storage_key") @db.VarChar(500)
+  finalStorageKey     String?            @map("final_storage_key") @db.VarChar(500)
+  declaredContentType String             @map("declared_content_type") @db.VarChar(64)
+  declaredSizeBytes   BigInt             @map("declared_size_bytes") @db.BigInt
+  status              AvatarUploadStatus @default(PENDING)
+  expiresAt           DateTime           @map("expires_at") @db.Timestamptz(6)
+  committedAt         DateTime?          @map("committed_at") @db.Timestamptz(6)
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status], map: "idx_identity_avatar_uploads_user_status")
+  @@index([expiresAt], map: "idx_identity_avatar_uploads_expires")
+  @@map("avatar_uploads")
+  @@schema("identity")
+}

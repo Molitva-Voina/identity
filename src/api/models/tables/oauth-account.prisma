@@ -1,0 +1,22 @@
+model OAuthAccount {
+  id                    BigInt        @id @default(autoincrement()) @db.BigInt
+  userId                BigInt        @map("user_id") @db.BigInt
+  provider              OAuthProvider
+  providerSubject       String        @map("provider_subject") @db.VarChar(255)
+  providerEmail         String?       @map("provider_email") @db.VarChar(320)
+  providerEmailVerified Boolean       @default(false) @map("provider_email_verified")
+  profile               Json          @default("{}") @db.JsonB
+  linkedAt              DateTime      @default(now()) @map("linked_at") @db.Timestamptz(6)
+  lastLoginAt           DateTime?     @map("last_login_at") @db.Timestamptz(6)
+  updatedAt             DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions AuthSession[]
+  events   AuthEvent[]
+
+  @@unique([provider, providerSubject], map: "uq_identity_oauth_provider_subject")
+  @@unique([userId, provider], map: "uq_identity_oauth_user_provider")
+  @@index([userId], map: "idx_identity_oauth_accounts_user")
+  @@map("oauth_accounts")
+  @@schema("identity")
+}

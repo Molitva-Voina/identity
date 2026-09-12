@@ -1,0 +1,43 @@
+model OutboxEvent {
+  id          BigInt       @id @default(autoincrement()) @db.BigInt
+  eventId     String       @unique(map: "uq_identity_outbox_event_id") @default(uuid()) @map("event_id") @db.Uuid
+  userId      BigInt?      @map("user_id") @db.BigInt
+  topic       String       @db.VarChar(128)
+  payload     Json         @default("{}") @db.JsonB
+  status      OutboxStatus @default(PENDING)
+  attempts    Int          @default(0)
+  availableAt DateTime     @default(now()) @map("available_at") @db.Timestamptz(6)
+  lockedAt    DateTime?    @map("locked_at") @db.Timestamptz(6)
+  sentAt      DateTime?    @map("sent_at") @db.Timestamptz(6)
+  lastError   String?      @map("last_error") @db.Text
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user       User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  deliveries OutboxDelivery[]
+
+  @@index([status, availableAt], map: "idx_identity_outbox_delivery")
+  @@map("outbox_events")
+  @@schema("identity")
+}
+
+model OutboxDelivery {
+  id          BigInt       @id @default(autoincrement()) @db.BigInt
+  eventId     BigInt       @map("event_id") @db.BigInt
+  sink        String       @db.VarChar(32)
+  status      OutboxStatus @default(PENDING)
+  attempts    Int          @default(0)
+  availableAt DateTime     @default(now()) @map("available_at") @db.Timestamptz(6)
+  lockedAt    DateTime?    @map("locked_at") @db.Timestamptz(6)
+  sentAt      DateTime?    @map("sent_at") @db.Timestamptz(6)
+  lastError   String?      @map("last_error") @db.Text
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  event OutboxEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, sink], map: "uq_identity_outbox_delivery_sink")
+  @@index([status, availableAt], map: "idx_identity_outbox_deliveries_claim")
+  @@map("outbox_deliveries")
+  @@schema("identity")
+}

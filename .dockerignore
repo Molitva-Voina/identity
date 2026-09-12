@@ -1,0 +1,13 @@
+.git
+.github
+.idea
+.env
+.env.*
+!.env.example
+node_modules
+coverage
+npm-debug.log*
+tests
+.service-scaffold
+tz.md
+tz_done_v1.md

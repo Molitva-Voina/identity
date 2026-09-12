@@ -1,0 +1,17 @@
+model AccountReview {
+  id               BigInt              @id @default(autoincrement()) @db.BigInt
+  userId           BigInt              @unique(map: "uq_identity_account_reviews_user") @map("user_id") @db.BigInt
+  status           AccountReviewStatus
+  submittedAt      DateTime            @default(now()) @map("submitted_at") @db.Timestamptz(6)
+  reviewedByUserId BigInt?             @map("reviewed_by_user_id") @db.BigInt
+  reviewedAt       DateTime?           @map("reviewed_at") @db.Timestamptz(6)
+  reason           String?             @db.Text
+  metadata         Json                @default("{}") @db.JsonB
+  updatedAt        DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user       User  @relation("AccountReviewSubject", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("AccountReviewReviewer", fields: [reviewedByUserId], references: [id], onDelete: Restrict)
+
+  @@map("account_reviews")
+  @@schema("identity")
+}

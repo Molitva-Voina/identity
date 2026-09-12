@@ -1,0 +1,23 @@
+model AuthEvent {
+  id             BigInt        @id @default(autoincrement()) @db.BigInt
+  userId         BigInt?       @map("user_id") @db.BigInt
+  actorUserId    BigInt?       @map("actor_user_id") @db.BigInt
+  sessionId      String?       @map("session_id") @db.Uuid
+  oauthAccountId BigInt?       @map("oauth_account_id") @db.BigInt
+  eventType      AuthEventType @map("event_type")
+  success        Boolean       @default(true)
+  ipAddress      String?       @map("ip_address") @db.Inet
+  userAgent      String?       @map("user_agent") @db.Text
+  metadata       Json          @default("{}") @db.JsonB
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user         User?         @relation("AuthEventSubject", fields: [userId], references: [id], onDelete: SetNull)
+  actor        User?         @relation("AuthEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  session      AuthSession?  @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  oauthAccount OAuthAccount? @relation(fields: [oauthAccountId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)], map: "idx_identity_auth_events_user_created")
+  @@index([eventType, createdAt(sort: Desc)], map: "idx_identity_auth_events_type_created")
+  @@map("auth_events")
+  @@schema("identity")
+}

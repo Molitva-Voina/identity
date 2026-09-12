@@ -1,0 +1,1037 @@
+openapi: 3.1.0
+info:
+  title: Molitva Identity API
+  version: 2.0.0
+  description: >-
+    Identity v2. A guest is represented only by the absence of an authenticated
+    principal; this API deliberately has no guest-token endpoint. Public domain
+    GET endpoints in neighboring services may describe optional auth as
+    `security: [{ bearerAuth: [] }, {}]`; an invalid supplied token must still fail.
+servers:
+  - url: /
+tags:
+  - { name: System }
+  - { name: Auth }
+  - { name: OAuth }
+  - { name: Profile }
+  - { name: Admin users }
+  - { name: Reviews }
+  - { name: RBAC }
+  - { name: Audit }
+  - { name: Internal }
+paths:
+  /health:
+    get: { tags: [System], operationId: health, responses: { '200': { $ref: '#/components/responses/Success' } } }
+  /ready:
+    get:
+      {
+        tags: [System],
+        operationId: readiness,
+        responses:
+          { '200': { $ref: '#/components/responses/Success' }, '503': { $ref: '#/components/responses/Success' } },
+      }
+  /.well-known/jwks.json:
+    get: { tags: [System], operationId: jwks, responses: { '200': { description: JWKS } } }
+  /.well-known/service-jwks.json:
+    get:
+      {
+        tags: [System],
+        operationId: serviceJwks,
+        description: Public keys for short-lived service JWTs issued by the Identity workload.,
+        responses: { '200': { description: Service JWKS } },
+      }
+  /metrics:
+    get:
+      tags: [System]
+      operationId: prometheusMetrics
+      description: Requires service scope `identity.metrics.read` or the dedicated monitoring bearer.
+      security: [serviceAuth: []]
+      responses:
+        '200':
+          {
+            description: Prometheus metrics without PII/high-cardinality labels,
+            content: { 'text/plain; version=0.0.4': { schema: { type: string } } },
+          }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/v1/dioceses:
+    get:
+      { tags: [System], operationId: activeDioceses, responses: { '200': { $ref: '#/components/responses/Success' } } }
+  /api/v1/auth/providers:
+    get: { tags: [Auth], operationId: authProviders, responses: { '200': { $ref: '#/components/responses/Success' } } }
+  /api/v1/auth/register:
+    post:
+      {
+        tags: [Auth],
+        operationId: register,
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses:
+          { '202': { $ref: '#/components/responses/Success' }, '400': { $ref: '#/components/responses/Error' } },
+      }
+  /api/v1/auth/email-verification/request:
+    post:
+      {
+        tags: [Auth],
+        operationId: requestEmailVerification,
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '202': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/auth/email-verification/confirm:
+    post:
+      {
+        tags: [Auth],
+        operationId: confirmEmail,
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses:
+          { '200': { $ref: '#/components/responses/Success' }, '422': { $ref: '#/components/responses/Error' } },
+      }
+  /api/v1/auth/login:
+    post:
+      {
+        tags: [Auth],
+        operationId: login,
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses:
+          { '200': { $ref: '#/components/responses/Success' }, '401': { $ref: '#/components/responses/Error' } },
+      }
+  /api/v1/auth/refresh:
+    post:
+      {
+        tags: [Auth],
+        operationId: refresh,
+        responses:
+          { '200': { $ref: '#/components/responses/Success' }, '401': { $ref: '#/components/responses/Error' } },
+      }
+  /api/v1/auth/logout:
+    post: { tags: [Auth], operationId: logout, responses: { '204': { description: Logged out } } }
+  /api/v1/auth/logout-all:
+    post:
+      {
+        tags: [Auth],
+        operationId: logoutAll,
+        security: [bearerAuth: []],
+        responses: { '204': { description: Logged out } },
+      }
+  /api/v1/auth/session:
+    get:
+      {
+        tags: [Auth],
+        operationId: currentSession,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/auth/registration-status:
+    get:
+      {
+        tags: [Auth],
+        operationId: registrationStatus,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/auth/password/forgot:
+    post:
+      {
+        tags: [Auth],
+        operationId: forgotPassword,
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '202': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/auth/password/reset:
+    post:
+      {
+        tags: [Auth],
+        operationId: resetPassword,
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/auth/oauth/{provider}/start:
+    get:
+      {
+        tags: [OAuth],
+        operationId: oauthStart,
+        parameters: [{ $ref: '#/components/parameters/Provider' }],
+        responses: { '302': { description: Provider redirect } },
+      }
+  /api/v1/auth/oauth/{provider}/callback:
+    get:
+      {
+        tags: [OAuth],
+        operationId: oauthCallback,
+        parameters: [{ $ref: '#/components/parameters/Provider' }],
+        responses: { '302': { description: Frontend redirect with one-time flow code } },
+      }
+  /api/v1/auth/oauth/exchange:
+    post:
+      {
+        tags: [OAuth],
+        operationId: oauthExchange,
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/auth/oauth/complete-registration:
+    post:
+      {
+        tags: [OAuth],
+        operationId: oauthCompleteRegistration,
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '201': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me:
+    get:
+      {
+        tags: [Profile],
+        operationId: me,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/profile:
+    patch:
+      {
+        tags: [Profile],
+        operationId: updateProfile,
+        security: [bearerAuth: []],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/preferences:
+    patch:
+      {
+        tags: [Profile],
+        operationId: updatePreferences,
+        security: [bearerAuth: []],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/password/change:
+    post:
+      {
+        tags: [Profile],
+        operationId: changePassword,
+        security: [bearerAuth: []],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/email/change-request:
+    post:
+      {
+        tags: [Profile],
+        operationId: requestEmailChange,
+        security: [bearerAuth: []],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '202': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/email/change-confirm:
+    post:
+      {
+        tags: [Profile],
+        operationId: confirmEmailChange,
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/sessions:
+    get:
+      {
+        tags: [Profile],
+        operationId: mySessions,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    delete:
+      {
+        tags: [Profile],
+        operationId: revokeOtherSessions,
+        security: [bearerAuth: []],
+        responses: { '204': { description: Revoked } },
+      }
+  /api/v1/me/sessions/{sessionId}:
+    delete:
+      {
+        tags: [Profile],
+        operationId: revokeMySession,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '204': { description: Revoked } },
+      }
+  /api/v1/me/consents:
+    get:
+      {
+        tags: [Profile],
+        operationId: consents,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    post:
+      {
+        tags: [Profile],
+        operationId: recordConsent,
+        security: [bearerAuth: []],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '201': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/consents/{consentId}:
+    delete:
+      {
+        tags: [Profile],
+        operationId: revokeConsent,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/ConsentId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/account-review:
+    get:
+      {
+        tags: [Profile],
+        operationId: myReview,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/account-review/resubmit:
+    post:
+      {
+        tags: [Profile],
+        operationId: resubmitReview,
+        security: [bearerAuth: []],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/avatar/upload-url:
+    post:
+      tags: [Profile]
+      operationId: avatarUploadUrl
+      security: [bearerAuth: []]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/AvatarUploadRequest' } }
+      responses:
+        '200':
+          description: Upload session and presigned PUT URL
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/AvatarUploadEnvelope' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/v1/me/avatar:
+    put:
+      tags: [Profile]
+      operationId: setAvatar
+      security: [bearerAuth: []]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/AvatarCommitRequest' } }
+      responses:
+        '200':
+          description: Updated public profile
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/AvatarProfileEnvelope' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    delete:
+      {
+        tags: [Profile],
+        operationId: deleteAvatar,
+        security: [bearerAuth: []],
+        responses: { '204': { description: Removed } },
+      }
+  /api/v1/me/oauth-accounts:
+    get:
+      {
+        tags: [OAuth],
+        operationId: oauthAccounts,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/oauth-accounts/{provider}/link:
+    post:
+      {
+        tags: [OAuth],
+        operationId: linkOAuth,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/Provider' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/me/oauth-accounts/{provider}:
+    delete:
+      {
+        tags: [OAuth],
+        operationId: unlinkOAuth,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/Provider' }],
+        responses: { '204': { description: Unlinked } },
+      }
+  /api/v1/admin/users:
+    get:
+      {
+        tags: [Admin users],
+        operationId: listUsers,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    post:
+      {
+        tags: [Admin users],
+        operationId: createUser,
+        security: [bearerAuth: []],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '201': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/users/{userId}:
+    get:
+      {
+        tags: [Admin users],
+        operationId: getUser,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    patch:
+      {
+        tags: [Admin users],
+        operationId: updateUser,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    delete:
+      {
+        tags: [Admin users],
+        operationId: deleteUser,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '204': { description: Soft deleted } },
+      }
+  /api/v1/admin/users/{userId}/status:
+    patch:
+      {
+        tags: [Admin users],
+        operationId: userStatus,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/users/{userId}/restore:
+    post:
+      {
+        tags: [Admin users],
+        operationId: restoreUser,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/users/{userId}/password-reset:
+    post:
+      {
+        tags: [Admin users],
+        operationId: adminPasswordReset,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }],
+        responses: { '202': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/users/{userId}/sessions:
+    get:
+      {
+        tags: [Admin users],
+        operationId: userSessions,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    delete:
+      {
+        tags: [Admin users],
+        operationId: revokeUserSessions,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }],
+        responses: { '204': { description: Revoked } },
+      }
+  /api/v1/admin/users/{userId}/sessions/{sessionId}:
+    delete:
+      {
+        tags: [Admin users],
+        operationId: revokeUserSession,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }, { $ref: '#/components/parameters/SessionId' }],
+        responses: { '204': { description: Revoked } },
+      }
+  /api/v1/admin/account-reviews:
+    get:
+      {
+        tags: [Reviews],
+        operationId: listReviews,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/account-reviews/{reviewId}:
+    get:
+      {
+        tags: [Reviews],
+        operationId: reviewDetails,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/ReviewId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/account-reviews/{reviewId}/decision:
+    post:
+      {
+        tags: [Reviews],
+        operationId: reviewDecision,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/ReviewId' }],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/roles:
+    get:
+      {
+        tags: [RBAC],
+        operationId: roles,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    post:
+      {
+        tags: [RBAC],
+        operationId: createRole,
+        security: [bearerAuth: []],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '201': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/roles/{roleId}:
+    get:
+      {
+        tags: [RBAC],
+        operationId: role,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/RoleId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    patch:
+      {
+        tags: [RBAC],
+        operationId: updateRole,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/RoleId' }],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    delete:
+      {
+        tags: [RBAC],
+        operationId: disableRole,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/RoleId' }],
+        responses: { '204': { description: Disabled } },
+      }
+  /api/v1/admin/roles/{roleId}/permissions:
+    put:
+      {
+        tags: [RBAC],
+        operationId: replaceRolePermissions,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/RoleId' }],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/permissions:
+    get:
+      {
+        tags: [RBAC],
+        operationId: permissions,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    post:
+      {
+        tags: [RBAC],
+        operationId: createPermission,
+        security: [bearerAuth: []],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '201': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/permissions/{permissionId}:
+    patch:
+      {
+        tags: [RBAC],
+        operationId: updatePermission,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/PermissionId' }],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/users/{userId}/roles:
+    get:
+      {
+        tags: [RBAC],
+        operationId: userRoles,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    post:
+      {
+        tags: [RBAC],
+        operationId: grantRole,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '201': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/users/{userId}/roles/{roleId}:
+    delete:
+      {
+        tags: [RBAC],
+        operationId: revokeRole,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/UserId' }, { $ref: '#/components/parameters/RoleId' }],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/dioceses:
+    get:
+      {
+        tags: [Admin users],
+        operationId: allDioceses,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    post:
+      {
+        tags: [Admin users],
+        operationId: createDiocese,
+        security: [bearerAuth: []],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '201': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/dioceses/{dioceseId}:
+    patch:
+      {
+        tags: [Admin users],
+        operationId: updateDiocese,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/DioceseId' }],
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/auth-events:
+    get:
+      {
+        tags: [Audit],
+        operationId: authEvents,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /api/v1/admin/auth-events/{eventId}:
+    get:
+      {
+        tags: [Audit],
+        operationId: authEvent,
+        security: [bearerAuth: []],
+        parameters: [{ $ref: '#/components/parameters/EventId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /internal/v1/auth/introspect:
+    post:
+      tags: [Internal]
+      operationId: introspect
+      description: Requires `identity.auth.introspect`. Consumers must unwrap `data`; inactive results contain only `active=false`.
+      security: [serviceAuth: []]
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      additionalProperties: false,
+                      required: [token],
+                      properties: { token: { type: string } },
+                    },
+                },
+            },
+        }
+      responses:
+        '200':
+          {
+            description: Introspection envelope,
+            content: { application/json: { schema: { $ref: '#/components/schemas/IntrospectionEnvelope' } } },
+          }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /internal/v1/users/{userId}/context:
+    get:
+      tags: [Internal]
+      operationId: userContext
+      description: Requires `identity.users.context.read`. This DTO never includes notification address or private profile fields.
+      security: [serviceAuth: []]
+      parameters: [{ $ref: '#/components/parameters/UserId' }]
+      responses:
+        {
+          '200':
+            {
+              description: User context,
+              content: { application/json: { schema: { $ref: '#/components/schemas/UserContextEnvelope' } } },
+            },
+          '401': { $ref: '#/components/responses/Error' },
+          '403': { $ref: '#/components/responses/Error' },
+          '404': { $ref: '#/components/responses/Error' },
+          '503': { $ref: '#/components/responses/Error' },
+        }
+  /internal/v1/users/context/batch:
+    post:
+      tags: [Internal]
+      operationId: userContextBatch
+      description: Requires `identity.users.context.read`; returns found users in input order, maximum 100 unique IDs.
+      security: [serviceAuth: []]
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      additionalProperties: false,
+                      required: [userIds],
+                      properties:
+                        {
+                          userIds:
+                            {
+                              type: array,
+                              minItems: 1,
+                              maxItems: 100,
+                              uniqueItems: true,
+                              items: { type: string, pattern: '^\d+$' },
+                            },
+                        },
+                    },
+                },
+            },
+        }
+      responses:
+        {
+          '200':
+            {
+              description: Ordered user contexts,
+              content:
+                {
+                  application/json:
+                    {
+                      schema:
+                        {
+                          allOf:
+                            [
+                              { $ref: '#/components/schemas/EnvelopeBase' },
+                              {
+                                type: object,
+                                properties:
+                                  { data: { type: array, items: { $ref: '#/components/schemas/UserContext' } } },
+                              },
+                            ],
+                        },
+                    },
+                },
+            },
+          '400': { $ref: '#/components/responses/Error' },
+          '401': { $ref: '#/components/responses/Error' },
+          '403': { $ref: '#/components/responses/Error' },
+          '503': { $ref: '#/components/responses/Error' },
+        }
+  /internal/v1/prayer/reviewers:
+    get:
+      tags: [Internal]
+      operationId: prayerReviewers
+      description: Requires `identity.prayer.reviewers.read`; only currently effective reviewer assignments are returned.
+      security: [serviceAuth: []]
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 150 } }
+        - { name: dioceseId, in: query, schema: { type: string, pattern: '^\d+$' } }
+        - { name: accountKind, in: query, schema: { $ref: '#/components/schemas/AccountKind' } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        {
+          '200':
+            {
+              description: Reviewer page,
+              content:
+                {
+                  application/json:
+                    {
+                      schema:
+                        {
+                          allOf:
+                            [
+                              { $ref: '#/components/schemas/EnvelopeBase' },
+                              {
+                                type: object,
+                                properties:
+                                  { data: { type: array, items: { $ref: '#/components/schemas/PrayerReviewer' } } },
+                              },
+                            ],
+                        },
+                    },
+                },
+            },
+          '400': { $ref: '#/components/responses/Error' },
+          '401': { $ref: '#/components/responses/Error' },
+          '403': { $ref: '#/components/responses/Error' },
+          '503': { $ref: '#/components/responses/Error' },
+        }
+  /internal/v1/users/{userId}/notification-target:
+    get:
+      tags: [Internal]
+      operationId: notificationTarget
+      description: >-
+        Requires `identity.notifications.target.read`. Contains PII, is never available to a user JWT, and is returned
+        with `Cache-Control: no-store`.
+      security: [serviceAuth: []]
+      parameters: [{ $ref: '#/components/parameters/UserId' }]
+      responses:
+        '200':
+          {
+            description: Minimal delivery target,
+            headers: { Cache-Control: { schema: { type: string, const: no-store } } },
+            content: { application/json: { schema: { $ref: '#/components/schemas/NotificationTargetEnvelope' } } },
+          }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    serviceAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Short-lived (maximum 5 minutes) RS256 JWT with known kid, iss=molitva-services, aud=identity-internal, sub/iat/exp and endpoint-specific scope. User JWTs and production shared secrets are rejected.
+  requestBodies:
+    Json:
+      required: true
+      content: { application/json: { schema: { type: object } } }
+  responses:
+    Success:
+      description: Success
+      content: { application/json: { schema: { $ref: '#/components/schemas/SuccessEnvelope' } } }
+    Error:
+      description: Error
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } }
+  schemas:
+    EnvelopeBase:
+      type: object
+      required: [data, meta]
+      properties:
+        { meta: { type: object, required: [requestId], properties: { requestId: { type: string, format: uuid } } } }
+    AccountKind: { type: string, enum: [LAYPERSON, CLERGY, CHURCH] }
+    UserStatus: { type: string, enum: [PENDING, ACTIVE, BLOCKED, DELETED] }
+    ReviewStatus: { type: string, enum: [NOT_REQUIRED, PENDING, APPROVED, REJECTED] }
+    AvatarUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [fileName, contentType, size]
+      properties:
+        fileName: { type: string, minLength: 1, maxLength: 255 }
+        contentType: { type: string, enum: [image/jpeg, image/png, image/webp] }
+        size: { type: integer, minimum: 1, maximum: 10485760 }
+    AvatarCommitRequest:
+      type: object
+      additionalProperties: false
+      required: [uploadId]
+      properties: { uploadId: { type: string, format: uuid } }
+    AvatarUploadData:
+      type: object
+      required: [uploadId, uploadUrl, method, headers, expiresIn]
+      properties:
+        uploadId: { type: string, format: uuid }
+        uploadUrl: { type: string, format: uri }
+        method: { type: string, const: PUT }
+        headers:
+          type: object
+          required: [Content-Type]
+          properties: { Content-Type: { type: string, enum: [image/jpeg, image/png, image/webp] } }
+        expiresIn: { type: integer, minimum: 60, maximum: 600 }
+    AvatarPublicProfile:
+      type: object
+      required: [displayName, avatarUrl]
+      properties:
+        displayName: { type: string }
+        avatarUrl: { type: [string, 'null'], format: uri }
+      additionalProperties: true
+    AvatarUploadEnvelope:
+      allOf:
+        - { $ref: '#/components/schemas/EnvelopeBase' }
+        - { type: object, properties: { data: { $ref: '#/components/schemas/AvatarUploadData' } } }
+    AvatarProfileEnvelope:
+      allOf:
+        - { $ref: '#/components/schemas/EnvelopeBase' }
+        - { type: object, properties: { data: { $ref: '#/components/schemas/AvatarPublicProfile' } } }
+    SafeProfile:
+      type: object
+      required: [displayName]
+      properties: { displayName: { type: string }, avatarStorageKey: { type: [string, 'null'] } }
+    UserContext:
+      type: object
+      required: [id, status, accountKind, reviewStatus, profile, roles, permissions, authorizationVersion]
+      properties:
+        id: { type: string, pattern: '^\d+$' }
+        status: { $ref: '#/components/schemas/UserStatus' }
+        accountKind: { $ref: '#/components/schemas/AccountKind' }
+        reviewStatus: { $ref: '#/components/schemas/ReviewStatus' }
+        profile: { $ref: '#/components/schemas/SafeProfile' }
+        roles: { type: array, items: { type: string } }
+        permissions: { type: array, items: { type: string } }
+        authorizationVersion: { type: string, pattern: '^\d+$' }
+    UserContextEnvelope:
+      allOf:
+        [
+          { $ref: '#/components/schemas/EnvelopeBase' },
+          { type: object, properties: { data: { $ref: '#/components/schemas/UserContext' } } },
+        ]
+    IntrospectionEnvelope:
+      allOf:
+        - { $ref: '#/components/schemas/EnvelopeBase' }
+        - type: object
+          properties:
+            data:
+              oneOf:
+                - {
+                    type: object,
+                    additionalProperties: false,
+                    required: [active],
+                    properties: { active: { type: boolean, const: false } },
+                  }
+                - type: object
+                  required: [active, claims, user, roles, permissions, authorizationVersion]
+                  properties:
+                    active: { type: boolean, const: true }
+                    claims:
+                      {
+                        type: object,
+                        required: [sub, sid, sv, av, iss, aud, exp],
+                        properties:
+                          {
+                            sub: { type: string },
+                            sid: { type: string, format: uuid },
+                            sv: { type: integer },
+                            av: { type: string },
+                            iss: { type: string },
+                            aud: { type: string },
+                            exp: { type: integer },
+                          },
+                      }
+                    user:
+                      {
+                        type: object,
+                        required: [id, status, accountKind],
+                        properties:
+                          {
+                            id: { type: string },
+                            status: { $ref: '#/components/schemas/UserStatus' },
+                            accountKind: { $ref: '#/components/schemas/AccountKind' },
+                          },
+                      }
+                    roles: { type: array, items: { type: string } }
+                    permissions: { type: array, items: { type: string } }
+                    authorizationVersion: { type: string }
+    PrayerReviewer:
+      type: object
+      required: [id, accountKind, reviewStatus, profile]
+      properties:
+        {
+          id: { type: string },
+          accountKind: { $ref: '#/components/schemas/AccountKind' },
+          reviewStatus: { $ref: '#/components/schemas/ReviewStatus' },
+          profile:
+            {
+              type: object,
+              required: [displayName],
+              properties:
+                {
+                  displayName: { type: string },
+                  avatarStorageKey: { type: [string, 'null'] },
+                  dioceseId: { type: [string, 'null'] },
+                },
+            },
+        }
+    NotificationTargetEnvelope:
+      allOf:
+        - { $ref: '#/components/schemas/EnvelopeBase' }
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [userId, enabled, channels, locale, timezone, authorizationVersion]
+              properties:
+                {
+                  userId: { type: string },
+                  enabled: { type: boolean },
+                  channels:
+                    {
+                      type: array,
+                      items:
+                        {
+                          type: object,
+                          required: [type, address],
+                          properties:
+                            { type: { type: string, const: email }, address: { type: string, format: email } },
+                        },
+                    },
+                  locale: { type: string },
+                  timezone: { type: string },
+                  authorizationVersion: { type: string },
+                }
+    SuccessEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        {
+          data: {},
+          meta: { type: object, required: [requestId], properties: { requestId: { type: string, format: uuid } } },
+        }
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        {
+          error:
+            {
+              type: object,
+              required: [code, message, details, requestId],
+              properties:
+                {
+                  code: { type: string },
+                  message: { type: string },
+                  details: { type: array, items: {} },
+                  requestId: { type: string },
+                },
+            },
+        }
+  parameters:
+    Provider: { name: provider, in: path, required: true, schema: { type: string, enum: [vk, yandex] } }
+    UserId: { name: userId, in: path, required: true, schema: { type: string, pattern: '^\d+$' } }
+    SessionId: { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
+    ConsentId: { name: consentId, in: path, required: true, schema: { type: string, pattern: '^\d+$' } }
+    ReviewId: { name: reviewId, in: path, required: true, schema: { type: string, pattern: '^\d+$' } }
+    RoleId: { name: roleId, in: path, required: true, schema: { type: string, pattern: '^\d+$' } }
+    PermissionId: { name: permissionId, in: path, required: true, schema: { type: string, pattern: '^\d+$' } }
+    DioceseId: { name: dioceseId, in: path, required: true, schema: { type: string, pattern: '^\d+$' } }
+    EventId: { name: eventId, in: path, required: true, schema: { type: string, pattern: '^\d+$' } }

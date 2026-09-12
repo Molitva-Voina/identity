@@ -1,0 +1,47 @@
+const settings = require('../../config/settings');
+const { fetchJson } = require('./http');
+const config = settings.oauth.yandex;
+function buildAuthorizationUrl(context) {
+  const url = new URL('https://oauth.yandex.ru/authorize');
+  url.search = new URLSearchParams({
+    response_type: 'code',
+    client_id: config.clientId,
+    redirect_uri: config.redirectUri,
+    state: context.state,
+    code_challenge: context.challenge,
+    code_challenge_method: 'S256',
+    force_confirm: 'yes',
+  });
+  return url.toString();
+}
+async function exchangeCode(code, verifier) {
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code,
+    client_id: config.clientId,
+    client_secret: config.clientSecret,
+    redirect_uri: config.redirectUri,
+    code_verifier: verifier,
+  });
+  return fetchJson('https://oauth.yandex.ru/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+}
+const loadProfile = (token) =>
+  fetchJson('https://login.yandex.ru/info?format=json', { headers: { authorization: `OAuth ${token.access_token}` } });
+const normalizeProfile = (profile) => ({
+  subject: String(profile.id),
+  email: profile.default_email ?? profile.emails?.[0] ?? null,
+  emailVerified: false,
+  displayName: profile.real_name ?? profile.display_name ?? profile.login ?? 'Пользователь Яндекса',
+  raw: profile,
+});
+module.exports = {
+  buildAuthorizationUrl,
+  exchangeCode,
+  loadProfile,
+  normalizeProfile,
+  enabled: () => Boolean(config.clientId && config.clientSecret && config.redirectUri),
+};

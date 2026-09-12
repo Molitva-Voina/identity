@@ -1,0 +1,122 @@
+enum UserStatus {
+  PENDING @map("pending")
+  ACTIVE  @map("active")
+  BLOCKED @map("blocked")
+  DELETED @map("deleted")
+
+  @@map("user_status")
+  @@schema("identity")
+}
+
+enum AccountKind {
+  LAYPERSON @map("layperson")
+  CLERGY    @map("clergy")
+  CHURCH    @map("church")
+
+  @@map("account_kind")
+  @@schema("identity")
+}
+
+enum AccountReviewStatus {
+  NOT_REQUIRED @map("not_required")
+  PENDING      @map("pending")
+  APPROVED     @map("approved")
+  REJECTED     @map("rejected")
+
+  @@map("account_review_status")
+  @@schema("identity")
+}
+
+enum OAuthProvider {
+  VK     @map("vk")
+  YANDEX @map("yandex")
+
+  @@map("oauth_provider")
+  @@schema("identity")
+}
+
+enum AuthMethod {
+  PASSWORD @map("password")
+  OAUTH    @map("oauth")
+
+  @@map("auth_method")
+  @@schema("identity")
+}
+
+enum AuthSessionStatus {
+  ACTIVE      @map("active")
+  REVOKED     @map("revoked")
+  COMPROMISED @map("compromised")
+
+  @@map("auth_session_status")
+  @@schema("identity")
+}
+
+enum ActionTokenType {
+  EMAIL_VERIFICATION @map("email_verification")
+  PASSWORD_RESET     @map("password_reset")
+  EMAIL_CHANGE       @map("email_change")
+  ACCOUNT_INVITATION @map("account_invitation")
+
+  @@map("action_token_type")
+  @@schema("identity")
+}
+
+enum OutboxStatus {
+  PENDING    @map("pending")
+  PROCESSING @map("processing")
+  SENT       @map("sent")
+  FAILED     @map("failed")
+
+  @@map("outbox_status")
+  @@schema("identity")
+}
+
+enum AvatarUploadStatus {
+  PENDING   @map("pending")
+  COMMITTED @map("committed")
+  EXPIRED   @map("expired")
+  REJECTED  @map("rejected")
+
+  @@map("avatar_upload_status")
+  @@schema("identity")
+}
+
+enum AuthEventType {
+  REGISTRATION                 @map("registration")
+  EMAIL_VERIFICATION_REQUESTED @map("email_verification_requested")
+  EMAIL_VERIFIED               @map("email_verified")
+  EMAIL_CHANGE_REQUESTED       @map("email_change_requested")
+  EMAIL_CHANGED                @map("email_changed")
+  LOGIN_SUCCESS                @map("login_success")
+  LOGIN_FAILED                 @map("login_failed")
+  OAUTH_LOGIN_SUCCESS          @map("oauth_login_success")
+  OAUTH_LOGIN_FAILED           @map("oauth_login_failed")
+  OAUTH_ACCOUNT_LINKED         @map("oauth_account_linked")
+  OAUTH_ACCOUNT_UNLINKED       @map("oauth_account_unlinked")
+  SESSION_CREATED              @map("session_created")
+  SESSION_REFRESHED            @map("session_refreshed")
+  SESSION_REVOKED              @map("session_revoked")
+  SESSION_COMPROMISED          @map("session_compromised")
+  LOGOUT                       @map("logout")
+  PASSWORD_CHANGED             @map("password_changed")
+  PASSWORD_RESET_REQUESTED     @map("password_reset_requested")
+  PASSWORD_RESET_COMPLETED     @map("password_reset_completed")
+  ACCOUNT_REVIEW_SUBMITTED     @map("account_review_submitted")
+  ACCOUNT_REVIEW_APPROVED      @map("account_review_approved")
+  ACCOUNT_REVIEW_REJECTED      @map("account_review_rejected")
+  USER_CREATED_BY_ADMIN        @map("user_created_by_admin")
+  USER_UPDATED_BY_ADMIN        @map("user_updated_by_admin")
+  USER_STATUS_CHANGED          @map("user_status_changed")
+  ROLE_CREATED                 @map("role_created")
+  ROLE_UPDATED                 @map("role_updated")
+  ROLE_DISABLED                @map("role_disabled")
+  ROLE_PERMISSION_CHANGED      @map("role_permission_changed")
+  ROLE_GRANTED                 @map("role_granted")
+  ROLE_REVOKED                 @map("role_revoked")
+  CONSENT_ACCEPTED             @map("consent_accepted")
+  CONSENT_REVOKED              @map("consent_revoked")
+
+  @@map("auth_event_type")
+  @@schema("identity")
+}

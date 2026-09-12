@@ -1,0 +1,156 @@
+name: molitva-identity
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  labels:
+    logging.molitva.enabled: 'true'
+  logging:
+    driver: json-file
+    options:
+      max-size: '${DOCKER_LOG_MAX_SIZE:-10m}'
+      max-file: '${DOCKER_LOG_MAX_FILE:-5}'
+  networks:
+    - molitva
+
+services:
+  identity:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: Dockerfile
+    init: true
+    command:
+      - /bin/sh
+      - -c
+      - node node_modules/prisma/build/index.js migrate deploy && exec node index.js
+    env_file:
+      - path: ${SERVICE_ENV_FILE:-.env}
+        required: false
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      API_PORT: 3000
+      API_SERVICE_NAME: ${API_SERVICE_NAME:-identity}
+      API_LOGGER_LEVEL: ${API_LOGGER_LEVEL:-info}
+      DATABASE_URL: postgresql://identity_admin:${POSTGRES_PASSWORD:-change-me}@identity-db:5432/identity?schema=identity
+      REDIS_URL: redis://identity-redis:6379/0
+      REDIS_REQUIRED: 'true'
+      IDENTITY_BASE_URL: ${IDENTITY_BASE_URL:-http://identity:3000}
+      CONTENT_BASE_URL: ${CONTENT_BASE_URL:-http://content:3002}
+      COMMUNITY_BASE_URL: ${COMMUNITY_BASE_URL:-http://community:3001}
+      PRAYER_BASE_URL: ${PRAYER_BASE_URL:-http://prayer:3003}
+      NOTIFICATIONS_BASE_URL: ${NOTIFICATIONS_BASE_URL:-http://notifications:3005}
+      PUBLIC_WEB_BASE_URL: ${PUBLIC_WEB_BASE_URL:-http://localhost:3000}
+      FRONTEND_OAUTH_CALLBACK_URL: ${FRONTEND_OAUTH_CALLBACK_URL:-http://localhost:3000/oauth/callback}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://identity:change-me@rabbitmq:5672/%2Fmolitva}
+      METRICS_BEARER_TOKEN: ${METRICS_BEARER_TOKEN:-}
+      IDENTITY_S3_INTERNAL_ENDPOINT: ${IDENTITY_S3_INTERNAL_ENDPOINT:-http://identity-minio:9000}
+      # Must be reachable by the end-user browser. Override with the public MinIO/S3 URL in production.
+      IDENTITY_S3_PUBLIC_ENDPOINT: ${IDENTITY_S3_PUBLIC_ENDPOINT:-http://localhost:9010}
+      IDENTITY_S3_REGION: ${IDENTITY_S3_REGION:-us-east-1}
+      IDENTITY_S3_BUCKET: ${IDENTITY_S3_BUCKET:-identity}
+      IDENTITY_S3_ACCESS_KEY: ${IDENTITY_S3_ACCESS_KEY:-identity-service}
+      IDENTITY_S3_SECRET_KEY: ${IDENTITY_S3_SECRET_KEY:-change-me-avatar-secret}
+      IDENTITY_S3_FORCE_PATH_STYLE: 'true'
+    depends_on:
+      identity-db:
+        condition: service_healthy
+      identity-redis:
+        condition: service_healthy
+      identity-minio-init:
+        condition: service_completed_successfully
+    ports:
+      - '127.0.0.1:${IDENTITY_HOST_PORT:-3000}:3000'
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:3000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  identity-db:
+    <<: *service-defaults
+    image: postgres:17.5-alpine
+    environment:
+      POSTGRES_DB: identity
+      POSTGRES_USER: identity_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - '127.0.0.1:${IDENTITY_POSTGRES_HOST_PORT:-5433}:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U identity_admin -d identity']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  identity-redis:
+    <<: *service-defaults
+    image: redis:7-alpine
+    ports:
+      - '127.0.0.1:6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  identity-minio:
+    <<: *service-defaults
+    image: minio/minio:RELEASE.2024-08-29T01-40-52Z
+    command: server /data --console-address ':9001'
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-identity-minio-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change-me-minio-admin}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${STORAGE_CORS_ORIGINS:-http://localhost:3000}
+    volumes:
+      - minio_data:/data
+    ports:
+      - '127.0.0.1:${IDENTITY_MINIO_API_HOST_PORT:-9010}:9000'
+      - '127.0.0.1:${IDENTITY_MINIO_CONSOLE_HOST_PORT:-9011}:9001'
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null || exit 1']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  identity-minio-init:
+    <<: *service-defaults
+    image: minio/mc:RELEASE.2024-08-26T10-49-58Z
+    restart: 'no'
+    depends_on:
+      identity-minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-identity-minio-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change-me-minio-admin}
+      IDENTITY_S3_BUCKET: ${IDENTITY_S3_BUCKET:-identity}
+      IDENTITY_S3_ACCESS_KEY: ${IDENTITY_S3_ACCESS_KEY:-identity-service}
+      IDENTITY_S3_SECRET_KEY: ${IDENTITY_S3_SECRET_KEY:-change-me-avatar-secret}
+    volumes:
+      - ./config/minio/avatar-policy.json:/config/avatar-policy.json:ro
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mc alias set local http://identity-minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
+        mc mb --ignore-existing "local/$${IDENTITY_S3_BUCKET}"
+        mc admin policy info local identity-avatar >/dev/null 2>&1 || mc admin policy create local identity-avatar /config/avatar-policy.json
+        mc admin user info local "$${IDENTITY_S3_ACCESS_KEY}" >/dev/null 2>&1 || mc admin user add local "$${IDENTITY_S3_ACCESS_KEY}" "$${IDENTITY_S3_SECRET_KEY}"
+        user_info="$$(mc admin user info local "$${IDENTITY_S3_ACCESS_KEY}")"
+        case "$${user_info}" in *identity-avatar*) ;; *) mc admin policy attach local identity-avatar --user "$${IDENTITY_S3_ACCESS_KEY}" ;; esac
+        lifecycle="$$(mc ilm rule ls --json "local/$${IDENTITY_S3_BUCKET}" 2>/dev/null || true)"
+        case "$${lifecycle}" in *avatar-staging/*) ;; *) mc ilm rule add --prefix 'avatar-staging/' --expire-days 2 "local/$${IDENTITY_S3_BUCKET}" ;; esac
+
+volumes:
+  postgres_data:
+  minio_data:
+
+networks:
+  molitva:
+    external: true
+    name: '${MOLITVA_NETWORK_NAME:-molitva-backend}'

@@ -1,0 +1,51 @@
+{
+  "name": "identity",
+  "version": "2.0.0",
+  "description": "Molitva Identity service v2",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "format": "prettier --write \"src/**/*.js\" \"tests/**/*.js\" \"scripts/**/*.js\" \"config/**/*.json\" \"*.json\" \"*.yml\" \"*.yaml\" \"docs/**/*.md\" README.md",
+    "format:check": "prettier --check \"src/**/*.js\" \"tests/**/*.js\" \"scripts/**/*.js\" \"config/**/*.json\" \"*.json\" \"*.yml\" \"*.yaml\" \"docs/**/*.md\" README.md",
+    "lint": "eslint src tests scripts *.js",
+    "test": "node --test --test-concurrency=1 tests/api/*.test.js tests/unit/*.test.js",
+    "test:integration": "node scripts/run-integration-tests.js",
+    "verify": "pnpm format:check && pnpm lint && pnpm prisma:validate && pnpm test && pnpm test:integration",
+    "test:unit": "node --test tests/unit/*.test.js",
+    "bootstrap:admin": "node scripts/bootstrap-admin.js",
+    "migrate:avatars": "node scripts/migrate-legacy-avatars.js",
+    "prisma:generate": "prisma generate",
+    "prisma:format": "prisma format",
+    "prisma:validate": "prisma validate",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:migrate:deploy": "prisma migrate deploy",
+    "db:migrate:status": "prisma migrate status",
+    "db:studio": "prisma studio",
+    "postinstall": "prisma generate"
+  },
+  "private": true,
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1127.0",
+    "@aws-sdk/s3-request-presigner": "^3.1127.0",
+    "@prisma/client": "6.19.3",
+    "amqplib": "2.0.1",
+    "bcrypt": "^6.0.0",
+    "cors": "^2.8.6",
+    "express": "5.2.1",
+    "joi": "^18.2.5",
+    "jsonwebtoken": "^9.0.3",
+    "pino": "10.3.1",
+    "pino-http": "11.0.0",
+    "sharp": "^0.35.4"
+  },
+  "devDependencies": {
+    "eslint": "9.35.0",
+    "prettier": "3.6.2",
+    "prisma": "6.19.3"
+  },
+  "engines": {
+    "node": "22.14.0"
+  },
+  "packageManager": "pnpm@10.15.1"
+}

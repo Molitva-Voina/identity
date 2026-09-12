@@ -1,0 +1,191 @@
+const prisma = require('../api/models');
+const settings = require('../config/settings');
+const { normalizeEmail, hashToken, normalizeProfileInput } = require('../utils/security');
+const { errors } = require('../errors/app-error');
+const { recordAuthEvent } = require('./audit-service');
+const { enqueue, enqueueIdentityEvent } = require('./outbox-service');
+const { replaceActionToken } = require('./auth-service');
+const { getAuthorizationContext } = require('./rbac-service');
+const { withAvatarUrl } = require('./avatar-service');
+
+async function getCurrentUser(userId, restricted = false) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: { profile: { include: { diocese: true } }, preferences: true, accountReview: true },
+  });
+  if (!user) throw errors.notFound();
+  const [authorization, profile] = await Promise.all([getAuthorizationContext(userId), withAvatarUrl(user.profile)]);
+  if (restricted)
+    return {
+      id: user.id,
+      status: user.status,
+      accountKind: user.accountKind,
+      profile,
+      accountReview: user.accountReview,
+      authorizationVersion: user.authorizationVersion,
+      roles: authorization.roles,
+      permissions: authorization.permissions,
+    };
+  return { ...user, profile, ...authorization };
+}
+const updateProfile = async (userId, input) =>
+  withAvatarUrl(
+    await prisma.userProfile.update({
+      where: { userId },
+      data: normalizeProfileInput(input),
+      include: { diocese: true },
+    }),
+  );
+const updatePreferences = (userId, input) => prisma.userPreference.update({ where: { userId }, data: input });
+
+async function requestEmailChange(userId, newEmailInput, context) {
+  const newEmail = normalizeEmail(newEmailInput);
+  const existing = await prisma.user.findUnique({ where: { email: newEmail } });
+  if (existing && existing.id !== userId) throw errors.conflict('EMAIL_ALREADY_USED', 'Email уже используется');
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) throw errors.notFound();
+  await prisma.$transaction(async (db) => {
+    const { rawToken } = await replaceActionToken(
+      db,
+      userId,
+      'EMAIL_CHANGE',
+      settings.auth.emailChangeTtlSeconds,
+      context,
+      { newEmail },
+    );
+    await recordAuthEvent(
+      {
+        userId,
+        eventType: 'EMAIL_CHANGE_REQUESTED',
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+        metadata: { newEmailHash: hashToken(newEmail) },
+      },
+      db,
+    );
+    await enqueue(db, 'mail.email-change', {
+      userId: userId.toString(),
+      email: newEmail,
+      token: rawToken,
+      correlationId: context.requestId,
+    });
+  });
+  return { accepted: true };
+}
+async function confirmEmailChange(rawToken, context) {
+  const now = new Date();
+  const found = await prisma.actionToken.findUnique({ where: { tokenHash: hashToken(rawToken) } });
+  if (
+    !found ||
+    found.tokenType !== 'EMAIL_CHANGE' ||
+    found.usedAt ||
+    found.revokedAt ||
+    found.expiresAt <= now ||
+    !found.payload?.newEmail
+  )
+    throw errors.unprocessable('ACTION_TOKEN_INVALID', 'Токен недействителен или истёк');
+  return prisma.$transaction(async (db) => {
+    const claimed = await db.actionToken.updateMany({
+      where: { id: found.id, usedAt: null, revokedAt: null, expiresAt: { gt: now } },
+      data: { usedAt: now },
+    });
+    if (claimed.count !== 1) throw errors.unprocessable('ACTION_TOKEN_INVALID', 'Токен уже использован');
+    const user = await db.user.update({
+      where: { id: found.userId },
+      data: { email: normalizeEmail(found.payload.newEmail), emailVerifiedAt: now, sessionVersion: { increment: 1 } },
+    });
+    await db.authSession.updateMany({
+      where: { userId: user.id, status: 'ACTIVE' },
+      data: { status: 'REVOKED', revokedAt: now, revokedReason: 'email_change' },
+    });
+    await db.authSessionToken.updateMany({
+      where: { session: { userId: user.id }, revokedAt: null },
+      data: { revokedAt: now },
+    });
+    await recordAuthEvent(
+      { userId: user.id, eventType: 'EMAIL_CHANGED', ipAddress: context.ipAddress, userAgent: context.userAgent },
+      db,
+    );
+    return { changed: true };
+  });
+}
+const listConsents = (userId) => prisma.userConsent.findMany({ where: { userId }, orderBy: { acceptedAt: 'desc' } });
+async function recordConsent(userId, input, context) {
+  return prisma.$transaction(async (db) => {
+    const consent = await db.userConsent.create({
+      data: { userId, ...input, acceptedIp: context.ipAddress, userAgent: context.userAgent },
+    });
+    await recordAuthEvent(
+      {
+        userId,
+        eventType: 'CONSENT_ACCEPTED',
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+        metadata: { documentCode: input.documentCode, documentVersion: input.documentVersion },
+      },
+      db,
+    );
+    return consent;
+  });
+}
+async function revokeConsent(userId, consentId, context) {
+  return prisma.$transaction(async (db) => {
+    const consent = await db.userConsent.findFirst({ where: { id: consentId, userId } });
+    if (!consent) throw errors.notFound('CONSENT_NOT_FOUND', 'Согласие не найдено');
+    if (consent.revokedAt) return consent;
+    const updated = await db.userConsent.update({ where: { id: consentId }, data: { revokedAt: new Date() } });
+    await recordAuthEvent(
+      {
+        userId,
+        eventType: 'CONSENT_REVOKED',
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+        metadata: { consentId: consentId.toString() },
+      },
+      db,
+    );
+    return updated;
+  });
+}
+async function getAccountReview(userId) {
+  const review = await prisma.accountReview.findUnique({
+    where: { userId },
+    include: { user: { select: { status: true, emailVerifiedAt: true, accountKind: true } } },
+  });
+  if (!review) throw errors.notFound('ACCOUNT_REVIEW_NOT_FOUND', 'Проверка не требуется');
+  return review;
+}
+async function resubmitAccountReview(userId, profileChanges) {
+  return prisma.$transaction(async (db) => {
+    const review = await db.accountReview.findUnique({ where: { userId }, include: { user: true } });
+    if (!review || review.status !== 'REJECTED')
+      throw errors.unprocessable('REVIEW_RESUBMIT_INVALID', 'Повторная отправка доступна только после отклонения');
+    if (profileChanges && Object.keys(profileChanges).length)
+      await db.userProfile.update({ where: { userId }, data: normalizeProfileInput(profileChanges) });
+    const updated = await db.accountReview.update({
+      where: { userId },
+      data: { status: 'PENDING', submittedAt: new Date(), reviewedAt: null, reviewedByUserId: null, reason: null },
+    });
+    await recordAuthEvent({ userId, eventType: 'ACCOUNT_REVIEW_SUBMITTED' }, db);
+    await enqueueIdentityEvent(db, userId, 'account.state_changed', {
+      previousStatus: review.user.status,
+      status: review.user.status,
+      accountKind: review.user.accountKind,
+      reviewStatus: 'PENDING',
+    });
+    return updated;
+  });
+}
+
+module.exports = {
+  getCurrentUser,
+  updateProfile,
+  updatePreferences,
+  requestEmailChange,
+  confirmEmailChange,
+  listConsents,
+  recordConsent,
+  revokeConsent,
+  getAccountReview,
+  resubmitAccountReview,
+};

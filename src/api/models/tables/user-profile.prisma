@@ -1,0 +1,22 @@
+model UserProfile {
+  userId           BigInt   @id @map("user_id") @db.BigInt
+  displayName      String   @map("display_name") @db.VarChar(192)
+  phone            String?  @db.VarChar(50)
+  address          String?  @db.VarChar(300)
+  dioceseId        BigInt?  @map("diocese_id") @db.BigInt
+  churchName       String?  @map("church_name") @db.VarChar(150)
+  churchAddress    String?  @map("church_address") @db.VarChar(300)
+  supervisorName   String?  @map("supervisor_name") @db.VarChar(192)
+  supervisorPhone  String?  @map("supervisor_phone") @db.VarChar(50)
+  avatarStorageKey String?  @map("avatar_storage_key") @db.VarChar(500)
+  socialLinks      Json     @default("{}") @map("social_links") @db.JsonB
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  diocese Diocese? @relation(fields: [dioceseId], references: [id], onDelete: SetNull)
+
+  @@index([dioceseId], map: "idx_identity_profiles_diocese")
+  @@map("user_profiles")
+  @@schema("identity")
+}

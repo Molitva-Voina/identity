@@ -1,0 +1,40 @@
+model User {
+  id                   BigInt      @id @default(autoincrement()) @db.BigInt
+  email                String?     @unique(map: "uq_identity_users_email") @db.VarChar(320)
+  passwordHash         String?     @map("password_hash") @db.VarChar(255)
+  accountKind          AccountKind @default(LAYPERSON) @map("account_kind")
+  status               UserStatus  @default(PENDING)
+  emailVerifiedAt      DateTime?   @map("email_verified_at") @db.Timestamptz(6)
+  lastLoginAt          DateTime?   @map("last_login_at") @db.Timestamptz(6)
+  statusChangedAt      DateTime    @default(now()) @map("status_changed_at") @db.Timestamptz(6)
+  blockedAt            DateTime?   @map("blocked_at") @db.Timestamptz(6)
+  blockedReason        String?     @map("blocked_reason") @db.Text
+  deletedAt            DateTime?   @map("deleted_at") @db.Timestamptz(6)
+  deletedReason        String?     @map("deleted_reason") @db.Text
+  sessionVersion       Int         @default(1) @map("session_version")
+  authorizationVersion BigInt      @default(1) @map("authorization_version") @db.BigInt
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  profile           UserProfile?
+  preferences       UserPreference?
+  accountReview     AccountReview?  @relation("AccountReviewSubject")
+  reviewsPerformed  AccountReview[] @relation("AccountReviewReviewer")
+  oauthAccounts     OAuthAccount[]
+  sessions          AuthSession[]   @relation("AuthSessionOwner")
+  sessionsRevoked   AuthSession[]   @relation("AuthSessionRevoker")
+  actionTokens      ActionToken[]
+  roleAssignments   UserRole[]      @relation("UserRoleSubject")
+  roleGrants        UserRole[]      @relation("UserRoleGranter")
+  roleRevocations   UserRole[]      @relation("UserRoleRevoker")
+  consents          UserConsent[]
+  authEvents        AuthEvent[]     @relation("AuthEventSubject")
+  authEventsAsActor AuthEvent[]     @relation("AuthEventActor")
+  integrationEvents OutboxEvent[]
+  avatarUploads     AvatarUpload[]
+
+  @@index([status, createdAt(sort: Desc)], map: "idx_identity_users_status_created")
+  @@index([accountKind, status], map: "idx_identity_users_kind_status")
+  @@map("users")
+  @@schema("identity")
+}

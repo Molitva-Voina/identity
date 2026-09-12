@@ -1,0 +1,303 @@
+const { createHash } = require('node:crypto');
+const prisma = require('../api/models');
+const settings = require('../config/settings');
+const store = require('../integrations/redis/store');
+const vk = require('../integrations/oauth/vk-provider');
+const yandex = require('../integrations/oauth/yandex-provider');
+const { randomToken, normalizeEmail, normalizeProfileInput } = require('../utils/security');
+const { errors } = require('../errors/app-error');
+const { createSession, issueAccess } = require('./session-service');
+const { recordAuthEvent } = require('./audit-service');
+const { enqueue, enqueueRabbitEvent } = require('./outbox-service');
+const { replaceActionToken } = require('./auth-service');
+const adapters = { vk, yandex };
+const dbProvider = { vk: 'VK', yandex: 'YANDEX' };
+const challenge = (verifier) => createHash('sha256').update(verifier).digest('base64url');
+function safeReturnUrl(value) {
+  if (!value) return settings.api.frontendOAuthCallbackUrl;
+  const url = new URL(value);
+  if (!settings.api.frontendOrigins.includes(url.origin))
+    throw errors.badRequest('RETURN_URL_INVALID', 'Недопустимый returnUrl');
+  return value;
+}
+async function startOAuth(provider, mode, context) {
+  const adapter = adapters[provider];
+  if (!adapter?.enabled()) throw errors.unavailable('OAUTH_PROVIDER_DISABLED', 'Способ входа не настроен');
+  if (
+    mode === 'link' &&
+    (await prisma.oAuthAccount.findUnique({
+      where: { userId_provider: { userId: context.userId, provider: dbProvider[provider] } },
+    }))
+  )
+    throw errors.conflict('OAUTH_PROVIDER_ALREADY_LINKED', 'Провайдер уже привязан');
+  if (!(await store.ready())) throw errors.unavailable('OAUTH_STORE_UNAVAILABLE', 'OAuth временно недоступен');
+  const state = randomToken(32),
+    nonce = randomToken(24),
+    verifier = randomToken(48);
+  await store.set(
+    `oauth:state:${state}`,
+    {
+      provider,
+      mode,
+      nonce,
+      verifier,
+      returnUrl: safeReturnUrl(context.returnUrl),
+      userId: context.userId?.toString(),
+    },
+    settings.auth.oauthTtlSeconds,
+  );
+  return {
+    authorizationUrl: adapter.buildAuthorizationUrl({ state, nonce, verifier, challenge: challenge(verifier) }),
+  };
+}
+async function handleOAuthCallback(provider, query, context) {
+  const state = await store.take(`oauth:state:${query.state}`);
+  if (!state || state.provider !== provider) {
+    await recordAuthEvent({
+      eventType: 'OAUTH_LOGIN_FAILED',
+      success: false,
+      ipAddress: context.ipAddress,
+      userAgent: context.userAgent,
+      metadata: { provider, reason: 'state_mismatch' },
+    });
+    throw errors.unauthorized('OAUTH_STATE_INVALID', 'OAuth state недействителен или истёк');
+  }
+  const adapter = adapters[provider];
+  const providerToken = await adapter.exchangeCode(query.code, state.verifier, query);
+  const normalized = adapter.normalizeProfile(await adapter.loadProfile(providerToken));
+  if (state.mode === 'link') {
+    const userId = BigInt(state.userId);
+    const account = await prisma.$transaction(async (db) => {
+      const linked = await db.oAuthAccount.create({
+        data: {
+          userId,
+          provider: dbProvider[provider],
+          providerSubject: normalized.subject,
+          providerEmail: normalized.email,
+          providerEmailVerified: normalized.emailVerified,
+          profile: normalized.raw,
+        },
+      });
+      await recordAuthEvent(
+        {
+          userId,
+          actorUserId: userId,
+          oauthAccountId: linked.id,
+          eventType: 'OAUTH_ACCOUNT_LINKED',
+          ipAddress: context.ipAddress,
+          userAgent: context.userAgent,
+          metadata: { provider },
+        },
+        db,
+      );
+      return linked;
+    });
+    const flowCode = randomToken(32);
+    await store.set(
+      `oauth:flow:${flowCode}`,
+      { type: 'linked', userId: userId.toString(), provider },
+      settings.auth.oauthTtlSeconds,
+    );
+    return { redirectUrl: appendFlow(state.returnUrl, flowCode), flowCode, account };
+  }
+  const linked = await prisma.oAuthAccount.findUnique({
+    where: { provider_providerSubject: { provider: dbProvider[provider], providerSubject: normalized.subject } },
+    include: { user: true },
+  });
+  const flowCode = randomToken(32);
+  if (linked)
+    await store.set(
+      `oauth:flow:${flowCode}`,
+      { type: 'login', userId: linked.userId.toString(), oauthAccountId: linked.id.toString(), provider },
+      settings.auth.oauthTtlSeconds,
+    );
+  else
+    await store.set(
+      `oauth:flow:${flowCode}`,
+      { type: 'onboarding', provider, profile: normalized },
+      settings.auth.oauthTtlSeconds,
+    );
+  return { redirectUrl: appendFlow(state.returnUrl, flowCode), flowCode };
+}
+function appendFlow(returnUrl, flowCode) {
+  const url = new URL(returnUrl);
+  url.searchParams.set('flowCode', flowCode);
+  return url.toString();
+}
+async function exchangeOAuthFlow(flowCode, input, context) {
+  const flow = await store.take(`oauth:flow:${flowCode}`);
+  if (!flow) throw errors.unprocessable('OAUTH_FLOW_INVALID', 'OAuth flow недействителен или истёк');
+  if (flow.type === 'linked') return { linked: true, provider: flow.provider };
+  if (flow.type !== 'login') throw errors.unprocessable('OAUTH_FLOW_INVALID', 'OAuth flow недействителен или истёк');
+  const user = await prisma.user.findUnique({ where: { id: BigInt(flow.userId) } });
+  if (!user || ['BLOCKED', 'DELETED'].includes(user.status))
+    throw errors.forbidden('USER_NOT_ALLOWED', 'Вход для аккаунта недоступен');
+  const result = await prisma.$transaction(async (db) => {
+    const now = new Date();
+    const created = await createSession(db, user, 'OAUTH', { ...context, ...input }, BigInt(flow.oauthAccountId));
+    await db.oAuthAccount.update({ where: { id: BigInt(flow.oauthAccountId) }, data: { lastLoginAt: now } });
+    await db.user.update({ where: { id: user.id }, data: { lastLoginAt: now } });
+    await recordAuthEvent(
+      {
+        userId: user.id,
+        sessionId: created.session.id,
+        oauthAccountId: BigInt(flow.oauthAccountId),
+        eventType: 'OAUTH_LOGIN_SUCCESS',
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+        metadata: { provider: flow.provider },
+      },
+      db,
+    );
+    return created;
+  });
+  return {
+    ...(await issueAccess(user, result.session)),
+    refreshToken: result.rawRefreshToken,
+    user: { id: user.id, status: user.status, accountKind: user.accountKind },
+  };
+}
+async function completeOAuthRegistration(flowCode, input, context) {
+  const flow = await store.take(`oauth:flow:${flowCode}`);
+  if (!flow || flow.type !== 'onboarding')
+    throw errors.unprocessable('OAUTH_FLOW_INVALID', 'OAuth flow недействителен или истёк');
+  const providerProfile = flow.profile;
+  const email = normalizeEmail(
+    providerProfile.emailVerified && providerProfile.email ? providerProfile.email : (input.email ?? ''),
+  );
+  if (!email) throw errors.badRequest('EMAIL_REQUIRED', 'Провайдер не подтвердил email; укажите email');
+  if (await prisma.user.findUnique({ where: { email } }))
+    throw errors.conflict('OAUTH_EXISTING_EMAIL', 'Войдите существующим способом и привяжите провайдера в профиле');
+  const result = await prisma.$transaction(async (db) => {
+    const baseRole = await db.role.findUnique({ where: { code: 'user' } });
+    const verifiedAt = providerProfile.emailVerified ? new Date() : null;
+    const status = verifiedAt && input.accountKind === 'LAYPERSON' ? 'ACTIVE' : 'PENDING';
+    const user = await db.user.create({
+      data: {
+        email,
+        accountKind: input.accountKind,
+        status,
+        emailVerifiedAt: verifiedAt,
+        profile: { create: normalizeProfileInput(input.profile) },
+        preferences: { create: {} },
+        consents: {
+          create: input.consents.map((item) => ({
+            ...item,
+            acceptedIp: context.ipAddress,
+            userAgent: context.userAgent,
+          })),
+        },
+        accountReview: { create: { status: input.accountKind === 'LAYPERSON' ? 'NOT_REQUIRED' : 'PENDING' } },
+        oauthAccounts: {
+          create: {
+            provider: dbProvider[flow.provider],
+            providerSubject: providerProfile.subject,
+            providerEmail: providerProfile.email,
+            providerEmailVerified: providerProfile.emailVerified,
+            profile: providerProfile.raw,
+          },
+        },
+        ...(baseRole ? { roleAssignments: { create: { roleId: baseRole.id } } } : {}),
+      },
+      include: { oauthAccounts: true },
+    });
+    if (!verifiedAt) {
+      const { rawToken } = await replaceActionToken(
+        db,
+        user.id,
+        'EMAIL_VERIFICATION',
+        settings.auth.emailVerificationTtlSeconds,
+        context,
+      );
+      await enqueue(db, 'mail.email-verification', {
+        userId: user.id.toString(),
+        email,
+        token: rawToken,
+        correlationId: context.requestId,
+      });
+      await recordAuthEvent(
+        {
+          userId: user.id,
+          eventType: 'EMAIL_VERIFICATION_REQUESTED',
+          ipAddress: context.ipAddress,
+          userAgent: context.userAgent,
+        },
+        db,
+      );
+    }
+    await recordAuthEvent(
+      {
+        userId: user.id,
+        oauthAccountId: user.oauthAccounts[0].id,
+        eventType: 'OAUTH_ACCOUNT_LINKED',
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+        metadata: { provider: flow.provider },
+      },
+      db,
+    );
+    await enqueueRabbitEvent(
+      db,
+      'identity.account.created',
+      { userId: user.id.toString(), status: user.status, accountKind: user.accountKind },
+      { userId: user.id, correlationId: context.requestId },
+    );
+    if (verifiedAt)
+      await enqueueRabbitEvent(
+        db,
+        'identity.account.email-verified',
+        { userId: user.id.toString(), status: user.status },
+        { userId: user.id, correlationId: context.requestId },
+      );
+    const created = await createSession(db, user, 'OAUTH', { ...context, ...input }, user.oauthAccounts[0].id);
+    return { user, ...created };
+  });
+  return {
+    ...(await issueAccess(result.user, result.session)),
+    refreshToken: result.rawRefreshToken,
+    user: { id: result.user.id, status: result.user.status, accountKind: result.user.accountKind },
+  };
+}
+const listOAuthAccounts = (userId) =>
+  prisma.oAuthAccount.findMany({
+    where: { userId },
+    select: {
+      id: true,
+      provider: true,
+      providerEmail: true,
+      providerEmailVerified: true,
+      linkedAt: true,
+      lastLoginAt: true,
+    },
+  });
+async function unlinkOAuthAccount(userId, provider, context) {
+  const account = await prisma.oAuthAccount.findUnique({
+    where: { userId_provider: { userId, provider: dbProvider[provider] } },
+  });
+  if (!account) throw errors.notFound('OAUTH_ACCOUNT_NOT_FOUND', 'Привязка не найдена');
+  const user = await prisma.user.findUnique({ where: { id: userId }, include: { oauthAccounts: true } });
+  if (!user.passwordHash && user.oauthAccounts.length <= 1)
+    throw errors.unprocessable('LAST_LOGIN_METHOD', 'Нельзя удалить последний способ входа');
+  await prisma.$transaction(async (db) => {
+    await db.oAuthAccount.delete({ where: { id: account.id } });
+    await recordAuthEvent(
+      {
+        userId,
+        actorUserId: userId,
+        eventType: 'OAUTH_ACCOUNT_UNLINKED',
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+        metadata: { provider },
+      },
+      db,
+    );
+  });
+}
+module.exports = {
+  startOAuth,
+  handleOAuthCallback,
+  exchangeOAuthFlow,
+  completeOAuthRegistration,
+  listOAuthAccounts,
+  unlinkOAuthAccount,
+};

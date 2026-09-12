@@ -1,0 +1,17 @@
+model UserConsent {
+  id              BigInt    @id @default(autoincrement()) @db.BigInt
+  userId          BigInt    @map("user_id") @db.BigInt
+  documentCode    String    @map("document_code") @db.VarChar(64)
+  documentVersion String    @map("document_version") @db.VarChar(64)
+  acceptedAt      DateTime  @default(now()) @map("accepted_at") @db.Timestamptz(6)
+  acceptedIp      String?   @map("accepted_ip") @db.Inet
+  userAgent       String?   @map("user_agent") @db.Text
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  metadata        Json      @default("{}") @db.JsonB
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, acceptedAt(sort: Desc)], map: "idx_identity_user_consents_user")
+  @@map("user_consents")
+  @@schema("identity")
+}

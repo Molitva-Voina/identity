@@ -1,0 +1,19 @@
+model UserRole {
+  id              BigInt    @id @default(autoincrement()) @db.BigInt
+  userId          BigInt    @map("user_id") @db.BigInt
+  roleId          BigInt    @map("role_id") @db.BigInt
+  grantedByUserId BigInt?   @map("granted_by_user_id") @db.BigInt
+  grantedAt       DateTime  @default(now()) @map("granted_at") @db.Timestamptz(6)
+  expiresAt       DateTime? @map("expires_at") @db.Timestamptz(6)
+  revokedByUserId BigInt?   @map("revoked_by_user_id") @db.BigInt
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokeReason    String?   @map("revoke_reason") @db.Text
+
+  user      User  @relation("UserRoleSubject", fields: [userId], references: [id], onDelete: Cascade)
+  role      Role  @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  grantedBy User? @relation("UserRoleGranter", fields: [grantedByUserId], references: [id], onDelete: SetNull)
+  revokedBy User? @relation("UserRoleRevoker", fields: [revokedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("user_roles")
+  @@schema("identity")
+}
