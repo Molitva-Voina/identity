@@ -120,7 +120,7 @@ services:
 
   identity-minio-init:
     <<: *service-defaults
-    image: minio/mc:RELEASE.2024-08-26T10-49-58Z
+    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
     restart: 'no'
     depends_on:
       identity-minio:
