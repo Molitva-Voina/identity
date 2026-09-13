@@ -1,7 +1,7 @@
 FROM node:22.14.0-bookworm-slim AS base
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates openssl \
+    && apt-get install -y --no-install-recommends ca-certificates gosu openssl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -25,8 +25,10 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.js ./
 COPY index.js openapi.yaml ./
 COPY src ./src
 COPY scripts ./scripts
+COPY docker-entrypoint.sh /usr/local/bin/molitva-entrypoint
+RUN chmod 0555 /usr/local/bin/molitva-entrypoint
 
-USER node
+ENTRYPOINT ["/usr/local/bin/molitva-entrypoint"]
 
 EXPOSE 3000
 
