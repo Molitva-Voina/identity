@@ -11,6 +11,9 @@ const { version: appVersion } = require('../package.json');
 const server = app.listen(settings.api.port, () => {
   logger.info({ component: 'api', appVersion, port: settings.api.port }, 'Identity API started');
   startJobs();
+  rabbitmq.probe().catch((error) => {
+    logger.warn({ errorCode: error.code ?? 'RABBITMQ_PROBE_FAILED' }, 'RabbitMQ startup probe failed');
+  });
 });
 async function shutdown(signal) {
   logger.info({ signal }, 'Shutting down');

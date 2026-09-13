@@ -144,6 +144,8 @@ test('v7 uses Notifications HTTP commands and confirmed persistent RabbitMQ mess
   assert.match(rabbitmq, /createConfirmChannel/);
   assert.match(rabbitmq, /checkExchange/);
   assert.doesNotMatch(rabbitmq, /assertExchange/);
+  assert.match(rabbitmq, /async function probe/);
+  assert.match(read('src/server.js'), /rabbitmq\.probe\(\)/);
   assert.match(rabbitmq, /persistent: true/);
   assert.match(rabbitmq, /confirm_failed/);
   assert.match(inspected, /IDENTITY_S3_INTERNAL_ENDPOINT/);

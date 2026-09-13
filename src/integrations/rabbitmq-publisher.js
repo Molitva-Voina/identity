@@ -145,6 +145,11 @@ async function publish(envelope) {
   }
 }
 
+async function probe() {
+  await connect();
+  return true;
+}
+
 async function close() {
   closing = true;
   if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -156,4 +161,4 @@ async function close() {
   connection = undefined;
 }
 
-module.exports = { ALLOWED_EVENT_TYPES, close, publish, validateEnvelope };
+module.exports = { ALLOWED_EVENT_TYPES, close, probe, publish, validateEnvelope };
