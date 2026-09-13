@@ -203,6 +203,9 @@ function validateProduction(missing) {
   }
 
   if (!settings.auth.cookieSecure) missing.push('COOKIE_SECURE=true');
+  if (settings.auth.cookieSameSite === 'none' && !settings.auth.cookieSecure) {
+    missing.push('COOKIE_SECURE=true when COOKIE_SAME_SITE=none');
+  }
   for (const [name, provider] of Object.entries(settings.oauth)) {
     if (![provider.clientId, provider.clientSecret, provider.redirectUri].every(Boolean)) {
       missing.push(`${name.toUpperCase()} OAuth configuration`);

@@ -5,6 +5,32 @@ const { spawnSync } = require('node:child_process');
 
 const validationScript = "require('./src/config/validate').validateConfiguration()";
 
+test('refresh cookie SameSite policy is configurable for cross-site production frontends', () => {
+  const result = spawnSync(
+    process.execPath,
+    ['-e', "console.log(require('./src/utils/cookies').refreshCookieOptions.sameSite)"],
+    {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      env: { ...process.env, NODE_ENV: 'production', COOKIE_SECURE: 'true', COOKIE_SAME_SITE: 'none' },
+    },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'none');
+});
+
+test('invalid refresh cookie SameSite policy fails during configuration loading', () => {
+  const result = spawnSync(process.execPath, ['-e', "require('./src/config/settings')"], {
+    cwd: process.cwd(),
+    encoding: 'utf8',
+    env: { ...process.env, COOKIE_SAME_SITE: 'unsafe-value' },
+  });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Invalid COOKIE_SAME_SITE/);
+});
+
 function keyPair() {
   return generateKeyPairSync('rsa', {
     modulusLength: 2048,
@@ -47,6 +73,9 @@ test('production configuration accepts the canonical v6 names', () => {
       IDENTITY_S3_SECRET_KEY: 'strong-avatar-secret',
       METRICS_BEARER_TOKEN: 'metrics-token',
       COOKIE_SECURE: 'true',
+      COOKIE_SAME_SITE: 'none',
+      CORS_ORIGINS: 'https://molitva.example.org',
+      FRONTEND_ORIGINS: 'https://molitva.example.org',
       IDENTITY_EVENT_PRAYER_ENABLED: 'false',
       IDENTITY_EVENT_COMMUNITY_ENABLED: 'false',
       VK_CLIENT_ID: 'vk-id',

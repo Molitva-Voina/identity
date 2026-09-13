@@ -21,7 +21,7 @@ function parseCookies(header = '') {
 const refreshCookieOptions = {
   httpOnly: true,
   secure: settings.auth.cookieSecure,
-  sameSite: 'lax',
+  sameSite: settings.auth.cookieSameSite,
   path: '/api/v1/auth',
   maxAge: settings.auth.idleTtlSeconds * 1000,
   ...(settings.auth.cookieDomain ? { domain: settings.auth.cookieDomain } : {}),

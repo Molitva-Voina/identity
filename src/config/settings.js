@@ -20,6 +20,14 @@ const int = (value, fallback, min = 0) => {
 
 const pem = (value) => value?.replace(/\\n/g, '\n');
 
+const sameSite = (value, fallback = 'lax') => {
+  const normalized = String(value ?? fallback).trim().toLowerCase();
+  if (!['lax', 'strict', 'none'].includes(normalized)) {
+    throw new Error(`Invalid COOKIE_SAME_SITE: ${value}`);
+  }
+  return normalized;
+};
+
 const baseUrls = {
   identity: process.env.IDENTITY_BASE_URL,
   content: process.env.CONTENT_BASE_URL,
@@ -89,6 +97,7 @@ const settings = {
     publicKeys: process.env.JWT_PUBLIC_KEYS_JSON ? JSON.parse(process.env.JWT_PUBLIC_KEYS_JSON) : {},
     refreshCookieName: process.env.REFRESH_COOKIE_NAME ?? 'identity_refresh',
     cookieSecure: bool(process.env.COOKIE_SECURE, process.env.NODE_ENV === 'production'),
+    cookieSameSite: sameSite(process.env.COOKIE_SAME_SITE),
     cookieDomain: process.env.COOKIE_DOMAIN,
   },
   redis: {
