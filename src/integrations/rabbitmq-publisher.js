@@ -57,7 +57,9 @@ async function connect() {
     const target = rabbitMqConnection(settings.rabbitmq, 'identity-publisher');
     const nextConnection = await amqp.connect(target.url, target.options);
     const nextChannel = await nextConnection.createConfirmChannel();
-    await nextChannel.assertExchange(settings.rabbitmq.exchange, 'topic', { durable: true });
+    // Event-bus owns topology. Identity has write-only exchange permissions,
+    // so it verifies the existing exchange passively instead of redeclaring it.
+    await nextChannel.checkExchange(settings.rabbitmq.exchange);
     nextConnection.on('error', (error) => {
       logger.warn({ errorCode: error.code ?? 'RABBITMQ_CONNECTION_ERROR' }, 'RabbitMQ connection error');
     });
