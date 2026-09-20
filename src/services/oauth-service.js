@@ -157,15 +157,31 @@ async function exchangeOAuthFlow(flowCode, input, context) {
     user: { id: user.id, status: user.status, accountKind: user.accountKind },
   };
 }
+async function getOAuthRegistrationContext(flowCode) {
+  const flow = await store.get(`oauth:flow:${flowCode}`);
+  if (!flow || flow.type !== 'onboarding')
+    throw errors.unprocessable('OAUTH_FLOW_INVALID', 'OAuth flow недействителен или истёк');
+  const hasDisplayName = typeof flow.profile?.displayName === 'string' && Boolean(flow.profile.displayName.trim());
+  const hasEmail = typeof flow.profile?.email === 'string' && Boolean(flow.profile.email.trim());
+  return {
+    provider: flow.provider,
+    requiredFields: {
+      displayName: !hasDisplayName,
+      email: !hasEmail,
+    },
+  };
+}
 async function completeOAuthRegistration(flowCode, input, context) {
   const flow = await store.take(`oauth:flow:${flowCode}`);
   if (!flow || flow.type !== 'onboarding')
     throw errors.unprocessable('OAUTH_FLOW_INVALID', 'OAuth flow недействителен или истёк');
   const providerProfile = flow.profile;
-  const email = normalizeEmail(
-    providerProfile.emailVerified && providerProfile.email ? providerProfile.email : (input.email ?? ''),
-  );
-  if (!email) throw errors.badRequest('EMAIL_REQUIRED', 'Провайдер не подтвердил email; укажите email');
+  const providerEmail = typeof providerProfile.email === 'string' ? normalizeEmail(providerProfile.email) : '';
+  const email = providerEmail || normalizeEmail(input.email ?? '');
+  if (!email) throw errors.badRequest('EMAIL_REQUIRED', 'Провайдер не передал email; укажите email');
+  const providerDisplayName = typeof providerProfile.displayName === 'string' ? providerProfile.displayName.trim() : '';
+  const displayName = providerDisplayName || input.profile?.displayName?.trim();
+  if (!displayName) throw errors.badRequest('DISPLAY_NAME_REQUIRED', 'Провайдер не передал имя; укажите его');
   if (await prisma.user.findUnique({ where: { email } }))
     throw errors.conflict('OAUTH_EXISTING_EMAIL', 'Войдите существующим способом и привяжите провайдера в профиле');
   const result = await prisma.$transaction(async (db) => {
@@ -178,7 +194,7 @@ async function completeOAuthRegistration(flowCode, input, context) {
         accountKind: input.accountKind,
         status,
         emailVerifiedAt: verifiedAt,
-        profile: { create: normalizeProfileInput(input.profile) },
+        profile: { create: normalizeProfileInput({ ...(input.profile ?? {}), displayName }) },
         preferences: { create: {} },
         consents: {
           create: input.consents.map((item) => ({
@@ -297,6 +313,7 @@ module.exports = {
   startOAuth,
   handleOAuthCallback,
   exchangeOAuthFlow,
+  getOAuthRegistrationContext,
   completeOAuthRegistration,
   listOAuthAccounts,
   unlinkOAuthAccount,

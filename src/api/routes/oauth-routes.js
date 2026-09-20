@@ -27,6 +27,9 @@ authRouter.post('/exchange', originCheck, validate(validators.oauthExchange), as
   }
   res.json(success(req, result));
 });
+authRouter.post('/registration-context', originCheck, validate(validators.oauthRegistrationContext), async (req, res) =>
+  res.json(success(req, await oauth.getOAuthRegistrationContext(req.body.flowToken))),
+);
 authRouter.post('/complete-registration', originCheck, validate(validators.oauthComplete), async (req, res) => {
   const result = await oauth.completeOAuthRegistration(req.body.flowToken, req.body, requestContext(req));
   setRefreshCookie(res, result.refreshToken);

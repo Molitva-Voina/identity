@@ -97,12 +97,13 @@ module.exports = {
       clientType: Joi.string().max(32).default('web'),
     }),
   ),
+  oauthRegistrationContext: schema(Joi.object({ flowToken: Joi.string().required() })),
   oauthComplete: schema(
     Joi.object({
       flowToken: Joi.string().required(),
       email: email,
       accountKind: accountKind.required(),
-      profile: profile.fork(['displayName'], (x) => x.required()).required(),
+      profile: profile.default({}),
       consents: Joi.array().items(consent).min(1).required(),
       deviceName: Joi.string().max(150),
       clientType: Joi.string().max(32).default('web'),

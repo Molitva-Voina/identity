@@ -21,3 +21,30 @@ test('registration rejects weak passwords and unknown fields are stripped', () =
   assert.equal(valid.error, undefined);
   assert.equal(valid.value.body.unexpected, undefined);
 });
+
+test('OAuth registration accepts provider-supplied profile fields', () => {
+  const result = validators.oauthComplete.validate({
+    body: {
+      flowToken: 'one-time-flow-token',
+      accountKind: 'LAYPERSON',
+      consents: [{ documentCode: 'terms', documentVersion: '1' }],
+    },
+    params: {},
+    query: {},
+  });
+
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.value.body.profile, {});
+});
+
+test('OAuth registration context requires a flow token', () => {
+  const missing = validators.oauthRegistrationContext.validate({ body: {}, params: {}, query: {} });
+  const valid = validators.oauthRegistrationContext.validate({
+    body: { flowToken: 'one-time-flow-token' },
+    params: {},
+    query: {},
+  });
+
+  assert.ok(missing.error);
+  assert.equal(valid.error, undefined);
+});

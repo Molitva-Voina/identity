@@ -169,6 +169,16 @@ paths:
         requestBody: { $ref: '#/components/requestBodies/Json' },
         responses: { '200': { $ref: '#/components/responses/Success' } },
       }
+  /api/v1/auth/oauth/registration-context:
+    post:
+      {
+        tags: [OAuth],
+        operationId: oauthRegistrationContext,
+        description: Returns which profile fields were missing from the OAuth provider response without exposing provider values.,
+        requestBody: { $ref: '#/components/requestBodies/Json' },
+        responses:
+          { '200': { $ref: '#/components/responses/Success' }, '422': { $ref: '#/components/responses/Error' } },
+      }
   /api/v1/auth/oauth/complete-registration:
     post:
       {

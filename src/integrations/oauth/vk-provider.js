@@ -32,19 +32,24 @@ async function exchangeCode(code, verifier, extra = {}) {
 }
 async function loadProfile(token) {
   const body = new URLSearchParams({ access_token: token.access_token, client_id: config.clientId });
-  return fetchJson('https://id.vk.com/oauth2/user_info', {
+  const response = await fetchJson('https://id.vk.com/oauth2/user_info', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body,
   });
+  return { ...response, email: response.email ?? token.email ?? null };
 }
 function normalizeProfile(response) {
   const profile = response.user ?? response;
+  const displayName = [profile.first_name, profile.last_name]
+    .filter((value) => typeof value === 'string' && value.trim())
+    .join(' ')
+    .trim();
   return {
     subject: String(profile.user_id ?? profile.id),
-    email: profile.email ?? null,
-    emailVerified: Boolean(profile.email_verified),
-    displayName: [profile.first_name, profile.last_name].filter(Boolean).join(' ') || 'Пользователь VK',
+    email: profile.email ?? response.email ?? null,
+    emailVerified: Boolean(profile.email_verified ?? response.email_verified),
+    displayName: displayName ? displayName.slice(0, 192) : null,
     raw: profile,
   };
 }
