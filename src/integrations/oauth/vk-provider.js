@@ -41,14 +41,15 @@ async function loadProfile(token) {
 }
 function normalizeProfile(response) {
   const profile = response.user ?? response;
+  const email = profile.email ?? response.email ?? null;
   const displayName = [profile.first_name, profile.last_name]
     .filter((value) => typeof value === 'string' && value.trim())
     .join(' ')
     .trim();
   return {
     subject: String(profile.user_id ?? profile.id),
-    email: profile.email ?? response.email ?? null,
-    emailVerified: Boolean(profile.email_verified ?? response.email_verified),
+    email,
+    emailVerified: Boolean(email),
     displayName: displayName ? displayName.slice(0, 192) : null,
     raw: profile,
   };

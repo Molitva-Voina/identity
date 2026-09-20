@@ -11,6 +11,7 @@ test('Yandex profile keeps provider name and email', () => {
   });
 
   assert.equal(profile.email, 'user@example.org');
+  assert.equal(profile.emailVerified, true);
   assert.equal(profile.displayName, 'Иван Иванов');
 });
 
@@ -18,6 +19,7 @@ test('Yandex profile reports a missing name instead of substituting a login', ()
   const profile = yandex.normalizeProfile({ id: '123', login: 'nickname' });
 
   assert.equal(profile.displayName, null);
+  assert.equal(profile.emailVerified, false);
 });
 
 test('VK profile reads email returned next to the user object', () => {
@@ -27,6 +29,7 @@ test('VK profile reads email returned next to the user object', () => {
   });
 
   assert.equal(profile.email, 'user@example.org');
+  assert.equal(profile.emailVerified, true);
   assert.equal(profile.displayName, 'Иван Иванов');
 });
 
@@ -34,4 +37,5 @@ test('VK profile reports a missing name', () => {
   const profile = vk.normalizeProfile({ user: { user_id: '123' } });
 
   assert.equal(profile.displayName, null);
+  assert.equal(profile.emailVerified, false);
 });

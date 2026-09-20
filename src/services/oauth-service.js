@@ -8,11 +8,65 @@ const { randomToken, normalizeEmail, normalizeProfileInput } = require('../utils
 const { errors } = require('../errors/app-error');
 const { createSession, issueAccess } = require('./session-service');
 const { recordAuthEvent } = require('./audit-service');
-const { enqueue, enqueueRabbitEvent } = require('./outbox-service');
+const { enqueue, enqueueIdentityEvent, enqueueRabbitEvent } = require('./outbox-service');
 const { replaceActionToken } = require('./auth-service');
 const adapters = { vk, yandex };
 const dbProvider = { vk: 'VK', yandex: 'YANDEX' };
 const challenge = (verifier) => createHash('sha256').update(verifier).digest('base64url');
+
+async function syncVerifiedProviderEmail(linked, normalized, context) {
+  if (!normalized.emailVerified || !normalized.email) return;
+  const providerEmail = normalizeEmail(normalized.email);
+  if (providerEmail !== normalizeEmail(linked.user.email)) return;
+  const providerAlreadyVerified = linked.providerEmailVerified && linked.providerEmail === providerEmail;
+  if (providerAlreadyVerified && linked.user.emailVerifiedAt) return;
+
+  await prisma.$transaction(async (db) => {
+    await db.oAuthAccount.update({
+      where: { id: linked.id },
+      data: {
+        providerEmail,
+        providerEmailVerified: true,
+        profile: normalized.raw,
+      },
+    });
+    if (linked.user.emailVerifiedAt) return;
+
+    const now = new Date();
+    const becomesActive = linked.user.accountKind === 'LAYPERSON' || linked.user.accountReview?.status === 'APPROVED';
+    const user = await db.user.update({
+      where: { id: linked.userId },
+      data: {
+        emailVerifiedAt: now,
+        ...(becomesActive ? { status: 'ACTIVE', statusChangedAt: now } : {}),
+      },
+    });
+    await recordAuthEvent(
+      {
+        userId: user.id,
+        oauthAccountId: linked.id,
+        eventType: 'EMAIL_VERIFIED',
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+        metadata: { source: 'oauth', provider: normalized.provider },
+      },
+      db,
+    );
+    if (user.status !== linked.user.status)
+      await enqueueIdentityEvent(db, user.id, 'account.state_changed', {
+        previousStatus: linked.user.status,
+        status: user.status,
+        accountKind: user.accountKind,
+        reviewStatus: linked.user.accountReview?.status,
+      });
+    await enqueueRabbitEvent(
+      db,
+      'identity.account.email-verified',
+      { userId: user.id.toString(), status: user.status },
+      { userId: user.id, correlationId: context.requestId },
+    );
+  });
+}
 function safeReturnUrl(value) {
   if (!value) return settings.api.frontendOAuthCallbackUrl;
   const url = new URL(value);
@@ -102,16 +156,17 @@ async function handleOAuthCallback(provider, query, context) {
   }
   const linked = await prisma.oAuthAccount.findUnique({
     where: { provider_providerSubject: { provider: dbProvider[provider], providerSubject: normalized.subject } },
-    include: { user: true },
+    include: { user: { include: { accountReview: true } } },
   });
   const flowCode = randomToken(32);
-  if (linked)
+  if (linked) {
+    await syncVerifiedProviderEmail(linked, { ...normalized, provider }, context);
     await store.set(
       `oauth:flow:${flowCode}`,
       { type: 'login', userId: linked.userId.toString(), oauthAccountId: linked.id.toString(), provider },
       settings.auth.oauthTtlSeconds,
     );
-  else
+  } else
     await store.set(
       `oauth:flow:${flowCode}`,
       { type: 'onboarding', provider, profile: normalized },
