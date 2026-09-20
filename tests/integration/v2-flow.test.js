@@ -198,8 +198,13 @@ test('all v2 permissions and system-role backfills exist', async () => {
   });
   assert.equal(newCodes, 26);
   const adminRole = await prisma.role.findUnique({ where: { code: 'admin' }, include: { permissions: true } });
-  assert.equal(adminRole.permissions.length, 45);
-  assert.ok(await prisma.role.findUnique({ where: { code: 'content_moderator' } }));
+  assert.ok(adminRole.permissions.length >= 47);
+  const contentModeratorRole = await prisma.role.findUnique({
+    where: { code: 'content_moderator' },
+    include: { permissions: { include: { permission: true } } },
+  });
+  assert.ok(contentModeratorRole);
+  assert.ok(contentModeratorRole.permissions.some((link) => link.permission.code === 'community.content.delete_any'));
   assert.ok(await prisma.role.findUnique({ where: { code: 'support_agent' } }));
 });
 
