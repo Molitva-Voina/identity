@@ -90,6 +90,36 @@ test('registration, one-time verification, login, rotation and reuse detection',
   assert.equal((await reuse.json()).error.code, 'REFRESH_TOKEN_REUSED');
   const compromised = await prisma.authSession.count({ where: { userId: user.id, status: 'COMPROMISED' } });
   assert.equal(compromised, 1);
+
+  const forgot = await request('/api/v1/auth/password/forgot', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+  assert.equal(forgot.status, 202);
+  const resetOutbox = await prisma.outboxEvent.findFirst({
+    where: { topic: 'mail.password-reset', userId: user.id },
+    orderBy: { id: 'desc' },
+  });
+  assert.ok(resetOutbox);
+  const resetToken = decrypt(resetOutbox.payload).token;
+  const newPassword = 'new correct horse battery staple';
+  const reset = await request('/api/v1/auth/password/reset', {
+    method: 'POST',
+    body: JSON.stringify({ token: resetToken, password: newPassword }),
+  });
+  assert.equal(reset.status, 200);
+  assert.equal((await reset.json()).data.changed, true);
+
+  const oldPasswordLogin = await request('/api/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password: registration.password, clientType: 'web' }),
+  });
+  assert.equal(oldPasswordLogin.status, 401);
+  const newPasswordLogin = await request('/api/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password: newPassword, clientType: 'web' }),
+  });
+  assert.equal(newPasswordLogin.status, 200);
 });
 test('forgot password response does not reveal whether email exists', async () => {
   const known = await request('/api/v1/auth/password/forgot', {
