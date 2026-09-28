@@ -21,7 +21,9 @@ const int = (value, fallback, min = 0) => {
 const pem = (value) => value?.replace(/\\n/g, '\n');
 
 const sameSite = (value, fallback = 'lax') => {
-  const normalized = String(value ?? fallback).trim().toLowerCase();
+  const normalized = String(value ?? fallback)
+    .trim()
+    .toLowerCase();
   if (!['lax', 'strict', 'none'].includes(normalized)) {
     throw new Error(`Invalid COOKIE_SAME_SITE: ${value}`);
   }
