@@ -20,6 +20,19 @@ test('registration rejects weak passwords and unknown fields are stripped', () =
   );
   assert.equal(valid.error, undefined);
   assert.equal(valid.value.body.unexpected, undefined);
+  const spacedEmail = validators.register.validate({
+    body: {
+      email: '  TESTL@TEST.COM  ',
+      password: '1234567890',
+      accountKind: 'LAYPERSON',
+      profile: { displayName: 'A' },
+      consents: [{ documentCode: 'terms', documentVersion: '1' }],
+    },
+    params: {},
+    query: {},
+  });
+  assert.equal(spacedEmail.error, undefined);
+  assert.equal(spacedEmail.value.body.email, 'TESTL@TEST.COM');
 });
 
 test('OAuth registration accepts provider-supplied profile fields', () => {
