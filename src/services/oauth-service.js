@@ -12,7 +12,16 @@ const { enqueue, enqueueIdentityEvent, enqueueRabbitEvent } = require('./outbox-
 const { replaceActionToken } = require('./auth-service');
 const adapters = { vk, yandex };
 const dbProvider = { vk: 'VK', yandex: 'YANDEX' };
+const providerLabel = { vk: 'ВКонтакте', yandex: 'Яндекс' };
 const challenge = (verifier) => createHash('sha256').update(verifier).digest('base64url');
+
+function existingOAuthEmailError(provider, providerSuppliedEmail) {
+  const message = providerSuppliedEmail
+    ? `На email, связанный с аккаунтом ${providerLabel[provider]}, уже зарегистрирован аккаунт. ` +
+      `Войдите существующим способом и привяжите ${providerLabel[provider]} в профиле.`
+    : 'На этот email уже зарегистрирован аккаунт. Войдите в него и привяжите социальную сеть в профиле.';
+  return errors.emailAlreadyRegistered(message);
+}
 
 async function syncVerifiedProviderEmail(linked, normalized, context) {
   if (!normalized.emailVerified || !normalized.email) return;
@@ -237,92 +246,100 @@ async function completeOAuthRegistration(flowCode, input, context) {
   const providerDisplayName = typeof providerProfile.displayName === 'string' ? providerProfile.displayName.trim() : '';
   const displayName = providerDisplayName || input.profile?.displayName?.trim();
   if (!displayName) throw errors.badRequest('DISPLAY_NAME_REQUIRED', 'Провайдер не передал имя; укажите его');
-  if (await prisma.user.findUnique({ where: { email } }))
-    throw errors.conflict('OAUTH_EXISTING_EMAIL', 'Войдите существующим способом и привяжите провайдера в профиле');
-  const result = await prisma.$transaction(async (db) => {
-    const baseRole = await db.role.findUnique({ where: { code: 'user' } });
-    const verifiedAt = providerProfile.emailVerified ? new Date() : null;
-    const status = verifiedAt && input.accountKind === 'LAYPERSON' ? 'ACTIVE' : 'PENDING';
-    const user = await db.user.create({
-      data: {
-        email,
-        accountKind: input.accountKind,
-        status,
-        emailVerifiedAt: verifiedAt,
-        profile: { create: normalizeProfileInput({ ...(input.profile ?? {}), displayName }) },
-        preferences: { create: {} },
-        consents: {
-          create: input.consents.map((item) => ({
-            ...item,
-            acceptedIp: context.ipAddress,
-            userAgent: context.userAgent,
-          })),
-        },
-        accountReview: { create: { status: input.accountKind === 'LAYPERSON' ? 'NOT_REQUIRED' : 'PENDING' } },
-        oauthAccounts: {
-          create: {
-            provider: dbProvider[flow.provider],
-            providerSubject: providerProfile.subject,
-            providerEmail: providerProfile.email,
-            providerEmailVerified: providerProfile.emailVerified,
-            profile: providerProfile.raw,
+  if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
+    throw existingOAuthEmailError(flow.provider, Boolean(providerEmail));
+  }
+  const result = await prisma
+    .$transaction(async (db) => {
+      const baseRole = await db.role.findUnique({ where: { code: 'user' } });
+      const verifiedAt = providerProfile.emailVerified ? new Date() : null;
+      const status = verifiedAt && input.accountKind === 'LAYPERSON' ? 'ACTIVE' : 'PENDING';
+      const user = await db.user.create({
+        data: {
+          email,
+          accountKind: input.accountKind,
+          status,
+          emailVerifiedAt: verifiedAt,
+          profile: { create: normalizeProfileInput({ ...(input.profile ?? {}), displayName }) },
+          preferences: { create: {} },
+          consents: {
+            create: input.consents.map((item) => ({
+              ...item,
+              acceptedIp: context.ipAddress,
+              userAgent: context.userAgent,
+            })),
           },
+          accountReview: { create: { status: input.accountKind === 'LAYPERSON' ? 'NOT_REQUIRED' : 'PENDING' } },
+          oauthAccounts: {
+            create: {
+              provider: dbProvider[flow.provider],
+              providerSubject: providerProfile.subject,
+              providerEmail: providerProfile.email,
+              providerEmailVerified: providerProfile.emailVerified,
+              profile: providerProfile.raw,
+            },
+          },
+          ...(baseRole ? { roleAssignments: { create: { roleId: baseRole.id } } } : {}),
         },
-        ...(baseRole ? { roleAssignments: { create: { roleId: baseRole.id } } } : {}),
-      },
-      include: { oauthAccounts: true },
-    });
-    if (!verifiedAt) {
-      const { rawToken } = await replaceActionToken(
-        db,
-        user.id,
-        'EMAIL_VERIFICATION',
-        settings.auth.emailVerificationTtlSeconds,
-        context,
-      );
-      await enqueue(db, 'mail.email-verification', {
-        userId: user.id.toString(),
-        email,
-        token: rawToken,
-        correlationId: context.requestId,
+        include: { oauthAccounts: true },
       });
+      if (!verifiedAt) {
+        const { rawToken } = await replaceActionToken(
+          db,
+          user.id,
+          'EMAIL_VERIFICATION',
+          settings.auth.emailVerificationTtlSeconds,
+          context,
+        );
+        await enqueue(db, 'mail.email-verification', {
+          userId: user.id.toString(),
+          email,
+          token: rawToken,
+          correlationId: context.requestId,
+        });
+        await recordAuthEvent(
+          {
+            userId: user.id,
+            eventType: 'EMAIL_VERIFICATION_REQUESTED',
+            ipAddress: context.ipAddress,
+            userAgent: context.userAgent,
+          },
+          db,
+        );
+      }
       await recordAuthEvent(
         {
           userId: user.id,
-          eventType: 'EMAIL_VERIFICATION_REQUESTED',
+          oauthAccountId: user.oauthAccounts[0].id,
+          eventType: 'OAUTH_ACCOUNT_LINKED',
           ipAddress: context.ipAddress,
           userAgent: context.userAgent,
+          metadata: { provider: flow.provider },
         },
         db,
       );
-    }
-    await recordAuthEvent(
-      {
-        userId: user.id,
-        oauthAccountId: user.oauthAccounts[0].id,
-        eventType: 'OAUTH_ACCOUNT_LINKED',
-        ipAddress: context.ipAddress,
-        userAgent: context.userAgent,
-        metadata: { provider: flow.provider },
-      },
-      db,
-    );
-    await enqueueRabbitEvent(
-      db,
-      'identity.account.created',
-      { userId: user.id.toString(), status: user.status, accountKind: user.accountKind },
-      { userId: user.id, correlationId: context.requestId },
-    );
-    if (verifiedAt)
       await enqueueRabbitEvent(
         db,
-        'identity.account.email-verified',
-        { userId: user.id.toString(), status: user.status },
+        'identity.account.created',
+        { userId: user.id.toString(), status: user.status, accountKind: user.accountKind },
         { userId: user.id, correlationId: context.requestId },
       );
-    const created = await createSession(db, user, 'OAUTH', { ...context, ...input }, user.oauthAccounts[0].id);
-    return { user, ...created };
-  });
+      if (verifiedAt)
+        await enqueueRabbitEvent(
+          db,
+          'identity.account.email-verified',
+          { userId: user.id.toString(), status: user.status },
+          { userId: user.id, correlationId: context.requestId },
+        );
+      const created = await createSession(db, user, 'OAUTH', { ...context, ...input }, user.oauthAccounts[0].id);
+      return { user, ...created };
+    })
+    .catch((err) => {
+      const target = Array.isArray(err.meta?.target) ? err.meta.target : [err.meta?.target];
+      const emailConflict = err.code === 'P2002' && target.some((item) => String(item).includes('email'));
+      if (!emailConflict) throw err;
+      throw existingOAuthEmailError(flow.provider, Boolean(providerEmail));
+    });
   return {
     ...(await issueAccess(result.user, result.session)),
     refreshToken: result.rawRefreshToken,

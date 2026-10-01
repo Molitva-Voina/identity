@@ -33,6 +33,9 @@ async function replaceActionToken(db, userId, tokenType, ttl, context, payload =
 
 async function registerWithPassword(input, context) {
   const email = normalizeEmail(input.email);
+  if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
+    throw errors.emailAlreadyRegistered();
+  }
   const passwordHash = await bcrypt.hash(input.password, settings.auth.bcryptCost);
   try {
     await prisma.$transaction(async (db) => {
@@ -96,7 +99,10 @@ async function registerWithPassword(input, context) {
       );
     });
   } catch (err) {
-    if (err.code !== 'P2002') throw err;
+    const target = Array.isArray(err.meta?.target) ? err.meta.target : [err.meta?.target];
+    const emailConflict = err.code === 'P2002' && target.some((item) => String(item).includes('email'));
+    if (!emailConflict) throw err;
+    throw errors.emailAlreadyRegistered();
   }
   return neutralAccepted;
 }

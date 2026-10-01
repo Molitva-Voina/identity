@@ -14,6 +14,8 @@ const errors = {
   forbidden: (code = 'ACCESS_DENIED', message = 'Недостаточно прав') => new AppError(403, code, message),
   notFound: (code = 'RESOURCE_NOT_FOUND', message = 'Ресурс не найден') => new AppError(404, code, message),
   conflict: (code = 'RESOURCE_CONFLICT', message = 'Конфликт состояния') => new AppError(409, code, message),
+  emailAlreadyRegistered: (message = 'На этот email уже зарегистрирован аккаунт') =>
+    new AppError(409, 'EMAIL_ALREADY_REGISTERED', message),
   gone: (code = 'RESOURCE_EXPIRED', message = 'Ресурс больше недоступен') => new AppError(410, code, message),
   tooLarge: (code = 'PAYLOAD_TOO_LARGE', message = 'Размер файла превышает лимит') => new AppError(413, code, message),
   unsupportedMedia: (code = 'MEDIA_TYPE_UNSUPPORTED', message = 'Тип файла не поддерживается') =>

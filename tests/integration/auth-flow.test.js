@@ -10,6 +10,7 @@ process.env.COOKIE_SECURE = 'false';
 process.env.FRONTEND_ORIGINS = 'http://localhost:3000';
 const app = require('../../src/app');
 const prisma = require('../../src/api/models');
+const store = require('../../src/integrations/redis/store');
 const { decrypt } = require('../../src/services/outbox-service');
 const { cleanupTestData } = require('./test-data');
 let server;
@@ -43,14 +44,23 @@ test('registration, one-time verification, login, rotation and reuse detection',
       { documentCode: 'privacy', documentVersion: 'test' },
     ],
   };
+  const created = await request('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(registration) });
+  assert.equal(created.status, 202);
+  const duplicate = await request('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(registration) });
+  assert.equal(duplicate.status, 409);
+  const duplicateBody = await duplicate.json();
+  assert.equal(duplicateBody.error.code, 'EMAIL_ALREADY_REGISTERED');
+  assert.match(duplicateBody.error.message, /уже зарегистрирован аккаунт/);
+
+  const concurrentRegistration = { ...registration, email: `identity-test-race-${Date.now()}@example.org` };
   const concurrent = await Promise.all([
-    request('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(registration) }),
-    request('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(registration) }),
+    request('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(concurrentRegistration) }),
+    request('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(concurrentRegistration) }),
   ]);
-  assert.deepEqual(
-    concurrent.map((item) => item.status),
-    [202, 202],
-  );
+  assert.deepEqual(concurrent.map((item) => item.status).sort(), [202, 409]);
+  const concurrentConflict = concurrent.find((item) => item.status === 409);
+  assert.equal((await concurrentConflict.json()).error.code, 'EMAIL_ALREADY_REGISTERED');
+
   const user = await prisma.user.findUnique({ where: { email } });
   assert.ok(user);
   const outbox = await prisma.outboxEvent.findFirst({
@@ -120,6 +130,36 @@ test('registration, one-time verification, login, rotation and reuse detection',
     body: JSON.stringify({ email, password: newPassword, clientType: 'web' }),
   });
   assert.equal(newPasswordLogin.status, 200);
+
+  const flowCode = `oauth-existing-email-${Date.now()}`;
+  await store.set(
+    `oauth:flow:${flowCode}`,
+    {
+      type: 'onboarding',
+      provider: 'vk',
+      profile: {
+        subject: `vk-${Date.now()}`,
+        email,
+        emailVerified: true,
+        displayName: 'VK Test User',
+        raw: {},
+      },
+    },
+    60,
+  );
+  const oauthDuplicate = await request('/api/v1/auth/oauth/complete-registration', {
+    method: 'POST',
+    body: JSON.stringify({
+      flowToken: flowCode,
+      accountKind: 'LAYPERSON',
+      consents: registration.consents,
+      clientType: 'web',
+    }),
+  });
+  assert.equal(oauthDuplicate.status, 409);
+  const oauthDuplicateBody = await oauthDuplicate.json();
+  assert.equal(oauthDuplicateBody.error.code, 'EMAIL_ALREADY_REGISTERED');
+  assert.match(oauthDuplicateBody.error.message, /с аккаунтом ВКонтакте/);
 });
 test('forgot password response does not reveal whether email exists', async () => {
   const known = await request('/api/v1/auth/password/forgot', {
