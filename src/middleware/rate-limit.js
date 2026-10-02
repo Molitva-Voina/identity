@@ -1,10 +1,12 @@
 const store = require('../integrations/redis/store');
 const { errors } = require('../errors/app-error');
 const metrics = require('../services/metrics-service');
+const { getRefreshCookie } = require('../utils/cookies');
+const { hashToken } = require('../utils/security');
 const limits = {
   register: [5, 3600],
   login: [20, 900],
-  refresh: [60, 900],
+  refresh: [300, 900],
   mail: [5, 3600],
   oauth: [20, 900],
   avatar: [10, 600],
@@ -12,9 +14,15 @@ const limits = {
 module.exports = (scope) => async (req, _res, next) => {
   try {
     const [max, ttl] = limits[scope] ?? [100, 60];
-    const discriminator = req.auth?.user?.id?.toString() ?? req.body?.email?.trim().toLowerCase() ?? '';
+    const refreshToken = scope === 'refresh' ? getRefreshCookie(req) : null;
+    const discriminator =
+      req.auth?.user?.id?.toString() ??
+      req.body?.email?.trim().toLowerCase() ??
+      (refreshToken ? hashToken(refreshToken).slice(0, 32) : '');
     const count = await store.increment(`rl:${scope}:${req.ip}:${discriminator}`, ttl);
-    if (count > max) {
+    const ipCount = scope === 'refresh' ? await store.increment(`rl:${scope}:ip:${req.ip}`, ttl) : count;
+    const perTokenExceeded = scope === 'refresh' && count > 5;
+    if (ipCount > max || perTokenExceeded) {
       metrics.increment('identity_rate_limit_rejects_total', { scope });
       throw errors.tooMany();
     }
