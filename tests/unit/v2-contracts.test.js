@@ -131,6 +131,32 @@ test('Community receives only its supported state event names', () => {
     null,
   );
   assert.equal(mapCommunityEvent({ ...base, type: 'account.permissions_changed', data: {} }), null);
+  assert.deepEqual(
+    mapCommunityEvent({
+      ...base,
+      type: 'account.state_changed',
+      data: {
+        previousStatus: 'PENDING',
+        status: 'ACTIVE',
+        accountKind: 'CHURCH',
+        reviewStatus: 'APPROVED',
+      },
+    }),
+    { ...base, type: 'church.ready' },
+  );
+  assert.equal(
+    mapCommunityEvent({
+      ...base,
+      type: 'account.state_changed',
+      data: {
+        previousStatus: 'PENDING',
+        status: 'ACTIVE',
+        accountKind: 'CLERGY',
+        reviewStatus: 'APPROVED',
+      },
+    }),
+    null,
+  );
 });
 
 test('Prayer receives its supported event names without canonical payload extras', () => {

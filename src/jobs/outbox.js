@@ -88,6 +88,8 @@ function mapCommunityEvent(envelope) {
   if (status === 'BLOCKED') type = 'user.blocked';
   else if (status === 'DELETED') type = 'user.deleted';
   else if (status === 'ACTIVE' && ['BLOCKED', 'DELETED'].includes(previousStatus)) type = 'user.restored';
+  else if (status === 'ACTIVE' && envelope.data?.accountKind === 'CHURCH' && envelope.data?.reviewStatus === 'APPROVED')
+    type = 'church.ready';
   if (!type) return null;
   return {
     eventId: envelope.eventId,

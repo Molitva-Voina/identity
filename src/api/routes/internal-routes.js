@@ -16,7 +16,15 @@ async function contextFor(userId) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     include: {
-      profile: { select: { displayName: true, avatarStorageKey: true } },
+      profile: {
+        select: {
+          displayName: true,
+          avatarStorageKey: true,
+          churchName: true,
+          churchAddress: true,
+        },
+      },
+      preferences: { select: { timezone: true } },
       accountReview: { select: { status: true } },
     },
   });
