@@ -109,8 +109,16 @@ test('two administrators cannot decide the same review', async () => {
     {
       email,
       password: 'clergy-password-123',
+      passwordConfirmation: 'clergy-password-123',
       accountKind: 'CLERGY',
-      profile: { displayName: 'Clergy Test' },
+      profile: {
+        displayName: 'Clergy Test',
+        dioceseId: '13',
+        churchName: 'Тестовый храм',
+        churchAddress: 'Тестовый адрес',
+        supervisorName: 'Тестовый настоятель',
+        supervisorPhone: '79991112233',
+      },
       consents: [{ documentCode: 'terms', documentVersion: 'test' }],
     },
     null,

@@ -4,12 +4,13 @@ const settings = require('../config/settings');
 const store = require('../integrations/redis/store');
 const vk = require('../integrations/oauth/vk-provider');
 const yandex = require('../integrations/oauth/yandex-provider');
-const { randomToken, normalizeEmail, normalizeProfileInput } = require('../utils/security');
+const { randomToken, normalizeEmail } = require('../utils/security');
 const { errors } = require('../errors/app-error');
 const { createSession, issueAccess } = require('./session-service');
 const { recordAuthEvent } = require('./audit-service');
 const { enqueue, enqueueIdentityEvent, enqueueRabbitEvent } = require('./outbox-service');
 const { replaceActionToken } = require('./auth-service');
+const { validateProfile } = require('./profile-policy');
 const adapters = { vk, yandex };
 const dbProvider = { vk: 'VK', yandex: 'YANDEX' };
 const providerLabel = { vk: 'ВКонтакте', yandex: 'Яндекс' };
@@ -194,8 +195,7 @@ async function exchangeOAuthFlow(flowCode, input, context) {
   if (flow.type === 'linked') return { linked: true, provider: flow.provider };
   if (flow.type !== 'login') throw errors.unprocessable('OAUTH_FLOW_INVALID', 'OAuth flow недействителен или истёк');
   const user = await prisma.user.findUnique({ where: { id: BigInt(flow.userId) } });
-  if (!user || ['BLOCKED', 'DELETED'].includes(user.status))
-    throw errors.forbidden('USER_NOT_ALLOWED', 'Вход для аккаунта недоступен');
+  if (!user || user.status !== 'ACTIVE') throw errors.forbidden('USER_NOT_ALLOWED', 'Вход для аккаунта недоступен');
   const result = await prisma.$transaction(async (db) => {
     const now = new Date();
     const created = await createSession(db, user, 'OAUTH', { ...context, ...input }, BigInt(flow.oauthAccountId));
@@ -254,13 +254,17 @@ async function completeOAuthRegistration(flowCode, input, context) {
       const baseRole = await db.role.findUnique({ where: { code: 'user' } });
       const verifiedAt = providerProfile.emailVerified ? new Date() : null;
       const status = verifiedAt && input.accountKind === 'LAYPERSON' ? 'ACTIVE' : 'PENDING';
+      const validatedProfile = await validateProfile(db, input.accountKind, {
+        ...(input.profile ?? {}),
+        displayName,
+      });
       const user = await db.user.create({
         data: {
           email,
           accountKind: input.accountKind,
           status,
           emailVerifiedAt: verifiedAt,
-          profile: { create: normalizeProfileInput({ ...(input.profile ?? {}), displayName }) },
+          profile: { create: validatedProfile },
           preferences: { create: {} },
           consents: {
             create: input.consents.map((item) => ({
@@ -331,6 +335,7 @@ async function completeOAuthRegistration(flowCode, input, context) {
           { userId: user.id.toString(), status: user.status },
           { userId: user.id, correlationId: context.requestId },
         );
+      if (user.status !== 'ACTIVE') return { user };
       const created = await createSession(db, user, 'OAUTH', { ...context, ...input }, user.oauthAccounts[0].id);
       return { user, ...created };
     })
@@ -340,11 +345,9 @@ async function completeOAuthRegistration(flowCode, input, context) {
       if (!emailConflict) throw err;
       throw existingOAuthEmailError(flow.provider, Boolean(providerEmail));
     });
-  return {
-    ...(await issueAccess(result.user, result.session)),
-    refreshToken: result.rawRefreshToken,
-    user: { id: result.user.id, status: result.user.status, accountKind: result.user.accountKind },
-  };
+  const user = { id: result.user.id, status: result.user.status, accountKind: result.user.accountKind };
+  if (!result.session) return { user };
+  return { ...(await issueAccess(result.user, result.session)), refreshToken: result.rawRefreshToken, user };
 }
 const listOAuthAccounts = (userId) =>
   prisma.oAuthAccount.findMany({

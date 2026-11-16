@@ -37,6 +37,7 @@ test('registration, one-time verification, login, rotation and reuse detection',
   const registration = {
     email,
     password: 'correct horse battery staple',
+    passwordConfirmation: 'correct horse battery staple',
     accountKind: 'LAYPERSON',
     profile: { displayName: 'Test User' },
     consents: [
@@ -63,8 +64,39 @@ test('registration, one-time verification, login, rotation and reuse detection',
 
   const user = await prisma.user.findUnique({ where: { email } });
   assert.ok(user);
+  const pendingUser = await prisma.user.findUnique({ where: { email: concurrentRegistration.email } });
+  const pendingOAuth = await prisma.oAuthAccount.create({
+    data: {
+      userId: pendingUser.id,
+      provider: 'YANDEX',
+      providerSubject: `pending-yandex-${Date.now()}`,
+      profile: {},
+    },
+  });
+  const pendingFlowCode = `oauth-pending-${Date.now()}`;
+  await store.set(
+    `oauth:flow:${pendingFlowCode}`,
+    {
+      type: 'login',
+      userId: pendingUser.id.toString(),
+      oauthAccountId: pendingOAuth.id.toString(),
+      provider: 'yandex',
+    },
+    60,
+  );
+  const pendingOAuthLogin = await request('/api/v1/auth/oauth/exchange', {
+    method: 'POST',
+    headers: { origin: 'http://localhost:3000' },
+    body: JSON.stringify({ flowCode: pendingFlowCode, clientType: 'web' }),
+  });
+  assert.equal(pendingOAuthLogin.status, 403);
+  assert.equal((await pendingOAuthLogin.json()).error.code, 'USER_NOT_ALLOWED');
   const outbox = await prisma.outboxEvent.findFirst({
-    where: { topic: 'mail.email-verification', payload: { path: ['data'], not: '' } },
+    where: {
+      topic: 'mail.email-verification',
+      userId: user.id,
+      payload: { path: ['data'], not: '' },
+    },
     orderBy: { id: 'desc' },
   });
   const token = decrypt(outbox.payload).token;
@@ -160,6 +192,44 @@ test('registration, one-time verification, login, rotation and reuse detection',
   const oauthDuplicateBody = await oauthDuplicate.json();
   assert.equal(oauthDuplicateBody.error.code, 'EMAIL_ALREADY_REGISTERED');
   assert.match(oauthDuplicateBody.error.message, /с аккаунтом ВКонтакте/);
+
+  const diocese = await prisma.diocese.findFirst({ where: { isActive: true } });
+  const clergyFlowCode = `oauth-clergy-${Date.now()}`;
+  await store.set(
+    `oauth:flow:${clergyFlowCode}`,
+    {
+      type: 'onboarding',
+      provider: 'yandex',
+      profile: {
+        subject: `yandex-clergy-${Date.now()}`,
+        email: `identity-test-oauth-clergy-${Date.now()}@example.org`,
+        emailVerified: true,
+        displayName: 'OAuth Clergy',
+        raw: {},
+      },
+    },
+    60,
+  );
+  const pendingClergy = await request('/api/v1/auth/oauth/complete-registration', {
+    method: 'POST',
+    headers: { origin: 'http://localhost:3000' },
+    body: JSON.stringify({
+      flowToken: clergyFlowCode,
+      accountKind: 'CLERGY',
+      profile: {
+        dioceseId: diocese.id.toString(),
+        churchName: 'Тестовый храм',
+        churchAddress: 'Москва, тестовая улица, 1',
+        supervisorName: 'Тестовый настоятель',
+        supervisorPhone: '+79990000000',
+      },
+      consents: registration.consents,
+      clientType: 'web',
+    }),
+  });
+  assert.equal(pendingClergy.status, 201);
+  assert.equal((await pendingClergy.json()).data.user.status, 'PENDING');
+  assert.equal(pendingClergy.headers.get('set-cookie'), null);
 });
 test('forgot password response does not reveal whether email exists', async () => {
   const known = await request('/api/v1/auth/password/forgot', {

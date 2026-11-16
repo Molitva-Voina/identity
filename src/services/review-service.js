@@ -2,6 +2,7 @@ const prisma = require('../api/models');
 const { errors } = require('../errors/app-error');
 const { recordAuthEvent } = require('./audit-service');
 const { enqueue, enqueueIdentityEvent } = require('./outbox-service');
+const { validateProfile } = require('./profile-policy');
 
 async function listAccountReviews(filters) {
   const where = {
@@ -34,8 +35,14 @@ async function getAccountReview(reviewId) {
 async function decideAccountReview(actorId, reviewId, decision, reason) {
   const now = new Date();
   return prisma.$transaction(async (db) => {
-    const review = await db.accountReview.findUnique({ where: { id: reviewId }, include: { user: true } });
+    const review = await db.accountReview.findUnique({
+      where: { id: reviewId },
+      include: { user: { include: { profile: true } } },
+    });
     if (!review) throw errors.notFound('ACCOUNT_REVIEW_NOT_FOUND', 'Проверка не найдена');
+    if (decision === 'APPROVE') {
+      await validateProfile(db, review.user.accountKind, review.user.profile);
+    }
     const status = decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
     const claimed = await db.accountReview.updateMany({
       where: { id: reviewId, status: 'PENDING' },

@@ -1,12 +1,13 @@
 const bcrypt = require('bcrypt');
 const prisma = require('../api/models');
 const settings = require('../config/settings');
-const { normalizeEmail, randomToken, hashToken, addSeconds, normalizeProfileInput } = require('../utils/security');
+const { normalizeEmail, randomToken, hashToken, addSeconds } = require('../utils/security');
 const { errors } = require('../errors/app-error');
 const { recordAuthEvent } = require('./audit-service');
 const { enqueue, enqueueIdentityEvent, enqueueRabbitEvent } = require('./outbox-service');
 const sessions = require('./session-service');
 const metrics = require('./metrics-service');
+const { validateProfile } = require('./profile-policy');
 
 const dummyPasswordHash = bcrypt.hashSync('identity-dummy-password', settings.auth.bcryptCost);
 const neutralAccepted = { accepted: true };
@@ -40,13 +41,14 @@ async function registerWithPassword(input, context) {
   try {
     await prisma.$transaction(async (db) => {
       const userRole = await db.role.findUnique({ where: { code: 'user' } });
+      const profile = await validateProfile(db, input.accountKind, input.profile);
       const user = await db.user.create({
         data: {
           email,
           passwordHash,
           accountKind: input.accountKind,
           status: 'PENDING',
-          profile: { create: normalizeProfileInput(input.profile) },
+          profile: { create: profile },
           preferences: { create: {} },
           consents: {
             create: input.consents.map((consent) => ({
@@ -182,7 +184,10 @@ async function loginWithPassword(input, context) {
   const email = normalizeEmail(input.email);
   const user = await prisma.user.findUnique({ where: { email } });
   const passwordOk = await bcrypt.compare(input.password, user?.passwordHash ?? dummyPasswordHash);
-  if (!user || !user.passwordHash || !passwordOk || user.status === 'BLOCKED' || user.status === 'DELETED') {
+  // The PHP login query admitted only the active account status. Unverified
+  // users and clergy/church accounts awaiting review must not receive a
+  // session which is rejected only later by protected endpoints.
+  if (!user || !user.passwordHash || !passwordOk || user.status !== 'ACTIVE') {
     metrics.increment('identity_login_total', { result: 'failure' });
     await recordAuthEvent({
       userId: user?.id,

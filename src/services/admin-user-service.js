@@ -1,11 +1,12 @@
 const prisma = require('../api/models');
 const settings = require('../config/settings');
-const { normalizeEmail, normalizeProfileInput } = require('../utils/security');
+const { normalizeEmail } = require('../utils/security');
 const { errors } = require('../errors/app-error');
 const { recordAuthEvent } = require('./audit-service');
 const { enqueue, enqueueIdentityEvent, enqueueRabbitEvent } = require('./outbox-service');
 const { replaceActionToken } = require('./auth-service');
 const { assertAdminWillRemain } = require('./rbac-service');
+const { validateProfile } = require('./profile-policy');
 
 const userInclude = {
   profile: { include: { diocese: true } },
@@ -64,12 +65,13 @@ async function createUserByAdmin(actorId, input, context) {
   const email = normalizeEmail(input.email);
   return prisma.$transaction(async (db) => {
     const baseRole = await db.role.findUnique({ where: { code: 'user' } });
+    const profile = await validateProfile(db, input.accountKind, input.profile);
     const user = await db.user.create({
       data: {
         email,
         accountKind: input.accountKind,
         status: 'PENDING',
-        profile: { create: normalizeProfileInput(input.profile) },
+        profile: { create: profile },
         preferences: { create: input.preferences ?? {} },
         accountReview: { create: { status: input.accountKind === 'LAYPERSON' ? 'NOT_REQUIRED' : 'PENDING' } },
         ...(baseRole ? { roleAssignments: { create: { roleId: baseRole.id, grantedByUserId: actorId } } } : {}),
@@ -109,8 +111,16 @@ async function createUserByAdmin(actorId, input, context) {
 }
 async function updateUserByAdmin(actorId, userId, input) {
   return prisma.$transaction(async (db) => {
-    const user = await db.user.findUnique({ where: { id: userId }, include: { accountReview: true } });
+    const user = await db.user.findUnique({
+      where: { id: userId },
+      include: { accountReview: true, profile: true },
+    });
     if (!user) throw errors.notFound('USER_NOT_FOUND', 'Пользователь не найден');
+    const nextAccountKind = input.accountKind ?? user.accountKind;
+    const profile =
+      input.profile || input.accountKind
+        ? await validateProfile(db, nextAccountKind, { ...user.profile, ...(input.profile ?? {}) })
+        : null;
     if (input.accountKind && input.accountKind !== user.accountKind) {
       if (user.accountReview?.status === 'APPROVED')
         throw errors.unprocessable('ACCOUNT_KIND_LOCKED', 'Тип проверенного аккаунта нельзя изменить');
@@ -151,7 +161,7 @@ async function updateUserByAdmin(actorId, userId, input) {
         reviewStatus: requiresReview ? 'PENDING' : 'NOT_REQUIRED',
       });
     }
-    if (input.profile) await db.userProfile.update({ where: { userId }, data: normalizeProfileInput(input.profile) });
+    if (profile) await db.userProfile.update({ where: { userId }, data: profile });
     await recordAuthEvent(
       { userId, actorUserId: actorId, eventType: 'USER_UPDATED_BY_ADMIN', metadata: { fields: Object.keys(input) } },
       db,

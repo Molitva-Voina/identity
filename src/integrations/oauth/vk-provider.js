@@ -9,33 +9,34 @@ function buildAuthorizationUrl(context) {
     redirect_uri: config.redirectUri,
     state: context.state,
     code_challenge: context.challenge,
-    code_challenge_method: 'S256',
+    code_challenge_method: 's256',
     scope: 'email',
   });
   return url.toString();
 }
 async function exchangeCode(code, verifier, extra = {}) {
-  const body = new URLSearchParams({
+  const url = new URL('https://id.vk.com/oauth2/auth');
+  url.search = new URLSearchParams({
     grant_type: 'authorization_code',
-    code,
     code_verifier: verifier,
     client_id: config.clientId,
-    client_secret: config.clientSecret,
     redirect_uri: config.redirectUri,
+    state: extra.state,
     ...(extra.device_id ? { device_id: extra.device_id } : {}),
   });
-  return fetchJson('https://id.vk.com/oauth2/auth', {
+  return fetchJson(url, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body,
+    body: new URLSearchParams({ code }),
   });
 }
 async function loadProfile(token) {
-  const body = new URLSearchParams({ access_token: token.access_token, client_id: config.clientId });
-  const response = await fetchJson('https://id.vk.com/oauth2/user_info', {
+  const url = new URL('https://id.vk.com/oauth2/user_info');
+  url.searchParams.set('client_id', config.clientId);
+  const response = await fetchJson(url, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body,
+    body: new URLSearchParams({ access_token: token.access_token }),
   });
   return { ...response, email: response.email ?? token.email ?? null };
 }

@@ -76,16 +76,18 @@ router.post('/password/reset', validate(validators.resetPassword), async (req, r
   res.json(success(req, await auth.resetPassword(req.body.token, req.body.password, requestContext(req)))),
 );
 
-router.get('/providers', (req, res) =>
-  res.json(
-    success(
-      req,
-      ['vk', 'yandex'].map((provider) => ({
-        provider,
-        enabled: Boolean(settings.oauth[provider].clientId),
-        startUrl: `/api/v1/auth/oauth/${provider}/start`,
-      })),
+if (settings.features.oauth) {
+  router.get('/providers', (req, res) =>
+    res.json(
+      success(
+        req,
+        ['vk', 'yandex'].map((provider) => ({
+          provider,
+          enabled: Boolean(settings.oauth[provider].clientId),
+          startUrl: `/api/v1/auth/oauth/${provider}/start`,
+        })),
+      ),
     ),
-  ),
-);
+  );
+}
 module.exports = router;

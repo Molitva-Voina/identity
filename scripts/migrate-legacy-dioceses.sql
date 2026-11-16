@@ -190,4 +190,5 @@ INSERT INTO "identity"."dioceses" ("name", "is_active") VALUES
     ('Люблянская', TRUE),
     ('Магаданская и Синегорская', TRUE),
     ('Майкопская и Адыгейская', TRUE),
-    ('Макариевская', TRUE);
+    ('Макариевская', TRUE)
+ON CONFLICT ("name") DO UPDATE SET "is_active" = TRUE;

@@ -10,6 +10,7 @@ function buildAuthorizationUrl(context) {
     state: context.state,
     code_challenge: context.challenge,
     code_challenge_method: 'S256',
+    scope: 'login:info login:email',
     force_confirm: 'yes',
   });
   return url.toString();

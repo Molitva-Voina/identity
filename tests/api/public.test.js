@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL ??= 'postgresql://unused:unused@localhost:5432/unused';
 const app = require('../../src/app');
@@ -35,4 +36,28 @@ test('Prometheus metrics are not public', async () => {
   const response = await fetch(`${base}/metrics`);
   assert.equal(response.status, 401);
   assert.equal((await response.json()).error.code, 'METRICS_AUTH_REQUIRED');
+});
+test('VK and Yandex OAuth are present in the default runtime and public OpenAPI', async () => {
+  const providers = await fetch(`${base}/api/v1/auth/providers`);
+  assert.equal(providers.status, 200);
+  assert.deepEqual(
+    (await providers.json()).data.map(({ provider, startUrl }) => ({ provider, startUrl })),
+    [
+      { provider: 'vk', startUrl: '/api/v1/auth/oauth/vk/start' },
+      { provider: 'yandex', startUrl: '/api/v1/auth/oauth/yandex/start' },
+    ],
+  );
+
+  const unconfigured = await fetch(`${base}/api/v1/auth/oauth/vk/start`, { redirect: 'manual' });
+  assert.equal(unconfigured.status, 503);
+  assert.equal((await unconfigured.json()).error.code, 'OAUTH_PROVIDER_DISABLED');
+
+  const protectedAccounts = await fetch(`${base}/api/v1/me/oauth-accounts`);
+  assert.equal(protectedAccounts.status, 401);
+  assert.equal((await protectedAccounts.json()).error.code, 'AUTH_REQUIRED');
+
+  const specification = fs.readFileSync('openapi.yaml', 'utf8');
+  assert.match(specification, /^  \/api\/v1\/auth\/providers:/m);
+  assert.match(specification, /^  \/api\/v1\/auth\/oauth\/\{provider\}\/start:/m);
+  assert.match(specification, /^  \/api\/v1\/me\/oauth-accounts:/m);
 });

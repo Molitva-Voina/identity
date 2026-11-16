@@ -32,8 +32,10 @@ authRouter.post('/registration-context', originCheck, validate(validators.oauthR
 );
 authRouter.post('/complete-registration', originCheck, validate(validators.oauthComplete), async (req, res) => {
   const result = await oauth.completeOAuthRegistration(req.body.flowToken, req.body, requestContext(req));
-  setRefreshCookie(res, result.refreshToken);
-  delete result.refreshToken;
+  if (result.refreshToken) {
+    setRefreshCookie(res, result.refreshToken);
+    delete result.refreshToken;
+  }
   res.status(201).json(success(req, result));
 });
 

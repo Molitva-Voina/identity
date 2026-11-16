@@ -38,6 +38,9 @@ const baseUrls = {
 };
 
 const settings = {
+  features: {
+    oauth: bool(process.env.FEATURE_OAUTH_ENABLED, true),
+  },
   deployment: {
     docker: bool(process.env.DOCKER),
     dockerRaw: process.env.DOCKER,

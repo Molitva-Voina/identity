@@ -28,15 +28,17 @@ require.cache[errorsPath] = {
   },
 };
 require.cache[metricsPath] = { exports: { increment: () => {} } };
-require.cache[cookiesPath] = { exports: { getRefreshCookie: req => req.refreshToken } };
-require.cache[securityPath] = { exports: { hashToken: token => `hash-${token}-0123456789abcdef0123456789abcdef` } };
+require.cache[cookiesPath] = { exports: { getRefreshCookie: (req) => req.refreshToken } };
+require.cache[securityPath] = { exports: { hashToken: (token) => `hash-${token}-0123456789abcdef0123456789abcdef` } };
 
 delete require.cache[limiterPath];
 const rateLimit = require(limiterPath);
 
 const run = async (request) => {
   let received = null;
-  await rateLimit('refresh')(request, {}, error => { received = error ?? 'next'; });
+  await rateLimit('refresh')(request, {}, (error) => {
+    received = error ?? 'next';
+  });
   return received;
 };
 

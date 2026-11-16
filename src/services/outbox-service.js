@@ -24,7 +24,14 @@ function decrypt(envelope) {
     Buffer.concat([decipher.update(Buffer.from(envelope.data, 'base64')), decipher.final()]).toString(),
   );
 }
-const enqueue = (db, topic, payload) => db.outboxEvent.create({ data: { topic, payload: encrypt(payload) } });
+const enqueue = (db, topic, payload) =>
+  db.outboxEvent.create({
+    data: {
+      topic,
+      payload: encrypt(payload),
+      ...(payload?.userId != null ? { userId: BigInt(payload.userId) } : {}),
+    },
+  });
 function enabledSinks() {
   return Object.entries(settings.identityEvents.sinks)
     .filter(([, sink]) => sink.enabled)

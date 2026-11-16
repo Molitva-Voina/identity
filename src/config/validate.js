@@ -118,6 +118,7 @@ function validateDeploymentUrl(missing, name, value, { publicUrl = false } = {})
 }
 
 function validateProduction(missing) {
+  if (!settings.features.oauth) missing.push('FEATURE_OAUTH_ENABLED=true');
   if (!/^(true|false)$/i.test(String(settings.deployment.dockerRaw ?? ''))) {
     missing.push('DOCKER must be explicitly true or false');
   }

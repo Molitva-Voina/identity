@@ -4,21 +4,84 @@ const settings = require('../../config/settings');
 const empty = Joi.object().default({});
 const id = Joi.string().pattern(/^\d+$/);
 const uuid = Joi.string().uuid();
-const email = Joi.string().trim().email({ tlds: false }).max(320);
-const password = Joi.string().min(10).max(128);
+const email = Joi.string().trim().email({ tlds: false }).max(100);
+const password = Joi.string().min(6).max(50);
 const accountKind = Joi.string().valid('LAYPERSON', 'CLERGY', 'CHURCH');
 const userStatus = Joi.string().valid('PENDING', 'ACTIVE', 'BLOCKED', 'DELETED');
-const profile = Joi.object({
+const profileFields = {
   displayName: Joi.string().trim().min(1).max(192),
-  phone: Joi.string().trim().max(50).allow(null, ''),
-  address: Joi.string().trim().max(300).allow(null, ''),
+  phone: Joi.string().trim().max(20).allow(null, ''),
+  address: Joi.string().trim().max(200).allow(null, ''),
   dioceseId: id.allow(null),
-  churchName: Joi.string().trim().max(150).allow(null, ''),
-  churchAddress: Joi.string().trim().max(300).allow(null, ''),
+  churchName: Joi.string().trim().max(100).allow(null, ''),
+  churchAddress: Joi.string().trim().max(200).allow(null, ''),
   supervisorName: Joi.string().trim().max(192).allow(null, ''),
-  supervisorPhone: Joi.string().trim().max(50).allow(null, ''),
+  supervisorPhone: Joi.string().trim().max(20).allow(null, ''),
   socialLinks: Joi.object(),
+};
+const profile = Joi.object(profileFields);
+const requiredText = (max) => Joi.string().trim().min(2).max(max).required();
+const requiredSupervisorPhone = Joi.string()
+  .trim()
+  .max(20)
+  .custom((value, helpers) => (value.replace(/\D/g, '').length >= 11 ? value : helpers.error('string.phoneDigits')))
+  .required()
+  .messages({ 'string.phoneDigits': '{{#label}} должен содержать не менее 11 цифр' });
+const laypersonRegistrationProfile = Joi.object({
+  ...profileFields,
+  displayName: requiredText(192),
+}).required();
+const clergyRegistrationProfile = Joi.object({
+  ...profileFields,
+  displayName: requiredText(192),
+  dioceseId: id.required(),
+  churchName: requiredText(100),
+  churchAddress: requiredText(200),
+  supervisorName: requiredText(192),
+  supervisorPhone: requiredSupervisorPhone,
+}).required();
+const churchRegistrationProfile = Joi.object({
+  ...profileFields,
+  dioceseId: id.required(),
+  churchName: requiredText(100),
+  churchAddress: requiredText(200),
+  supervisorName: requiredText(192),
+}).required();
+const registrationProfile = Joi.alternatives().conditional('accountKind', {
+  switch: [
+    { is: 'LAYPERSON', then: laypersonRegistrationProfile },
+    { is: 'CLERGY', then: clergyRegistrationProfile },
+    { is: 'CHURCH', then: churchRegistrationProfile },
+  ],
 });
+const oauthRegistrationProfile = Joi.alternatives()
+  .conditional('accountKind', {
+    switch: [
+      { is: 'LAYPERSON', then: profile.default({}) },
+      {
+        is: 'CLERGY',
+        then: Joi.object({
+          ...profileFields,
+          dioceseId: id.required(),
+          churchName: requiredText(100),
+          churchAddress: requiredText(200),
+          supervisorName: requiredText(192),
+          supervisorPhone: requiredSupervisorPhone,
+        }).required(),
+      },
+      {
+        is: 'CHURCH',
+        then: Joi.object({
+          ...profileFields,
+          dioceseId: id.required(),
+          churchName: requiredText(100),
+          churchAddress: requiredText(200),
+          supervisorName: requiredText(192),
+        }).required(),
+      },
+    ],
+  })
+  .default({});
 const consent = Joi.object({
   documentCode: Joi.string().trim().max(64).required(),
   documentVersion: Joi.string().trim().max(64).required(),
@@ -35,8 +98,9 @@ module.exports = {
     Joi.object({
       email: email.required(),
       password: password.required(),
+      passwordConfirmation: Joi.any().valid(Joi.ref('password')).required(),
       accountKind: accountKind.required(),
-      profile: profile.fork(['displayName'], (x) => x.required()).required(),
+      profile: registrationProfile,
       consents: Joi.array().items(consent).min(1).required(),
     }),
   ),
@@ -103,7 +167,7 @@ module.exports = {
       flowToken: Joi.string().required(),
       email: email,
       accountKind: accountKind.required(),
-      profile: profile.default({}),
+      profile: oauthRegistrationProfile,
       consents: Joi.array().items(consent).min(1).required(),
       deviceName: Joi.string().max(150),
       clientType: Joi.string().max(32).default('web'),
@@ -132,7 +196,7 @@ module.exports = {
     Joi.object({
       email: email.required(),
       accountKind: accountKind.required(),
-      profile: profile.fork(['displayName'], (x) => x.required()).required(),
+      profile: registrationProfile,
       preferences: Joi.object({
         notificationsEnabled: Joi.boolean(),
         locale: Joi.string().max(16),

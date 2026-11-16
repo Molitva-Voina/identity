@@ -1,12 +1,13 @@
 const prisma = require('../api/models');
 const settings = require('../config/settings');
-const { normalizeEmail, hashToken, normalizeProfileInput } = require('../utils/security');
+const { normalizeEmail, hashToken } = require('../utils/security');
 const { errors } = require('../errors/app-error');
 const { recordAuthEvent } = require('./audit-service');
 const { enqueue, enqueueIdentityEvent } = require('./outbox-service');
 const { replaceActionToken } = require('./auth-service');
 const { getAuthorizationContext } = require('./rbac-service');
 const { withAvatarUrl } = require('./avatar-service');
+const { validateProfile } = require('./profile-policy');
 
 async function getCurrentUser(userId, restricted = false) {
   const user = await prisma.user.findUnique({
@@ -28,14 +29,13 @@ async function getCurrentUser(userId, restricted = false) {
     };
   return { ...user, profile, ...authorization };
 }
-const updateProfile = async (userId, input) =>
-  withAvatarUrl(
-    await prisma.userProfile.update({
-      where: { userId },
-      data: normalizeProfileInput(input),
-      include: { diocese: true },
-    }),
-  );
+const updateProfile = (userId, input) =>
+  prisma.$transaction(async (db) => {
+    const user = await db.user.findUnique({ where: { id: userId }, include: { profile: true } });
+    if (!user) throw errors.notFound('USER_NOT_FOUND', 'Пользователь не найден');
+    const profile = await validateProfile(db, user.accountKind, { ...user.profile, ...input });
+    return withAvatarUrl(await db.userProfile.update({ where: { userId }, data: profile, include: { diocese: true } }));
+  });
 const updatePreferences = (userId, input) => prisma.userPreference.update({ where: { userId }, data: input });
 
 async function requestEmailChange(userId, newEmailInput, context) {
@@ -157,11 +157,18 @@ async function getAccountReview(userId) {
 }
 async function resubmitAccountReview(userId, profileChanges) {
   return prisma.$transaction(async (db) => {
-    const review = await db.accountReview.findUnique({ where: { userId }, include: { user: true } });
+    const review = await db.accountReview.findUnique({
+      where: { userId },
+      include: { user: { include: { profile: true } } },
+    });
     if (!review || review.status !== 'REJECTED')
       throw errors.unprocessable('REVIEW_RESUBMIT_INVALID', 'Повторная отправка доступна только после отклонения');
+    const profile = await validateProfile(db, review.user.accountKind, {
+      ...review.user.profile,
+      ...(profileChanges ?? {}),
+    });
     if (profileChanges && Object.keys(profileChanges).length)
-      await db.userProfile.update({ where: { userId }, data: normalizeProfileInput(profileChanges) });
+      await db.userProfile.update({ where: { userId }, data: profile });
     const updated = await db.accountReview.update({
       where: { userId },
       data: { status: 'PENDING', submittedAt: new Date(), reviewedAt: null, reviewedByUserId: null, reason: null },

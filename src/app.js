@@ -48,7 +48,7 @@ app.get('/ready', async (req, res) => {
     await prisma.$queryRaw`SELECT 1`;
     checks.postgres = true;
   } catch {}
-  checks.oauthStore = await store.ready();
+  checks.oauthStore = settings.features.oauth ? await store.ready() : true;
   checks.objectStorage = await objectStore.ready();
   metrics.setReadiness(checks);
   const ready = checks.postgres && checks.oauthStore && checks.objectStorage;
@@ -58,9 +58,18 @@ app.get('/.well-known/jwks.json', (_req, res) => res.json(jwks()));
 app.get('/.well-known/service-jwks.json', (_req, res) => res.json(serviceJwks()));
 app.use('/metrics', metricsRoutes);
 app.use('/api/v1/dioceses', dioceses.publicRouter);
-app.use('/api/v1/auth/oauth', oauthRoutes.authRouter);
+if (!settings.features.oauth) {
+  app.use((req, res, next) =>
+    req.path === '/api/v1/auth/providers' ||
+    /^\/api\/v1\/auth\/oauth(?:\/|$)/.test(req.path) ||
+    /^\/api\/v1\/me\/oauth-accounts(?:\/|$)/.test(req.path)
+      ? notFoundHandler(req, res, next)
+      : next(),
+  );
+}
+if (settings.features.oauth) app.use('/api/v1/auth/oauth', oauthRoutes.authRouter);
 app.use('/api/v1/auth', authRoutes);
-app.use('/api/v1/me/oauth-accounts', oauthRoutes.meRouter);
+if (settings.features.oauth) app.use('/api/v1/me/oauth-accounts', oauthRoutes.meRouter);
 app.use('/api/v1/me', meRoutes);
 app.use('/api/v1/admin/users', adminUsers);
 app.use('/api/v1/admin/account-reviews', adminReviews);
