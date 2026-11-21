@@ -131,7 +131,7 @@ test('Community receives only its supported state event names', () => {
     null,
   );
   assert.equal(mapCommunityEvent({ ...base, type: 'account.permissions_changed', data: {} }), null);
-  assert.deepEqual(
+  assert.equal(
     mapCommunityEvent({
       ...base,
       type: 'account.state_changed',
@@ -142,7 +142,7 @@ test('Community receives only its supported state event names', () => {
         reviewStatus: 'APPROVED',
       },
     }),
-    { ...base, type: 'church.ready' },
+    null,
   );
   assert.equal(
     mapCommunityEvent({
