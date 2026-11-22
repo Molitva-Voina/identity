@@ -198,6 +198,16 @@ paths:
         security: [bearerAuth: []],
         responses: { '200': { $ref: '#/components/responses/Success' } },
       }
+  /api/v1/users/{userId}/profile:
+    parameters:
+      - { name: userId, in: path, required: true, schema: { type: string, pattern: '^[1-9]\\d*$' } }
+    get:
+      {
+        tags: [Profile],
+        operationId: publicUserProfile,
+        security: [bearerAuth: []],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
   /api/v1/me/profile:
     patch:
       {

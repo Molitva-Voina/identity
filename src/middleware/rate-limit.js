@@ -5,7 +5,7 @@ const { getRefreshCookie } = require('../utils/cookies');
 const { hashToken } = require('../utils/security');
 const limits = {
   register: [5, 3600],
-  login: [20, 900],
+  login: [5, 60],
   refresh: [300, 900],
   mail: [5, 3600],
   oauth: [20, 900],
@@ -17,7 +17,7 @@ module.exports = (scope) => async (req, _res, next) => {
     const refreshToken = scope === 'refresh' ? getRefreshCookie(req) : null;
     const discriminator =
       req.auth?.user?.id?.toString() ??
-      req.body?.email?.trim().toLowerCase() ??
+      (scope === 'login' ? '' : req.body?.email?.trim().toLowerCase()) ??
       (refreshToken ? hashToken(refreshToken).slice(0, 32) : '');
     const count = await store.increment(`rl:${scope}:${req.ip}:${discriminator}`, ttl);
     const ipCount = scope === 'refresh' ? await store.increment(`rl:${scope}:ip:${req.ip}`, ttl) : count;

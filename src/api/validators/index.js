@@ -102,6 +102,7 @@ module.exports = {
       accountKind: accountKind.required(),
       profile: registrationProfile,
       consents: Joi.array().items(consent).min(1).required(),
+      website: Joi.string().allow('').max(0).default(''),
     }),
   ),
   emailOnly: schema(Joi.object({ email: email.required() })),

@@ -29,6 +29,29 @@ async function getCurrentUser(userId, restricted = false) {
     };
   return { ...user, profile, ...authorization };
 }
+async function getPublicProfile(userId) {
+  const user = await prisma.user.findFirst({
+    where: { id: userId, status: 'ACTIVE' },
+    select: {
+      id: true,
+      accountKind: true,
+      profile: { include: { diocese: true } },
+      accountReview: { select: { status: true } },
+    },
+  });
+  if (!user) throw errors.notFound('USER_NOT_FOUND', 'Пользователь не найден');
+  const profile = await withAvatarUrl(user.profile);
+  return {
+    id: String(user.id),
+    accountKind: user.accountKind,
+    displayName: profile.displayName,
+    avatarUrl: profile.avatarUrl,
+    churchName: profile.churchName || null,
+    churchAddress: profile.churchAddress || null,
+    diocese: profile.diocese ? { id: String(profile.diocese.id), name: profile.diocese.name } : null,
+    verified: user.accountReview?.status === 'APPROVED',
+  };
+}
 const updateProfile = (userId, input) =>
   prisma.$transaction(async (db) => {
     const user = await db.user.findUnique({ where: { id: userId }, include: { profile: true } });
@@ -186,6 +209,7 @@ async function resubmitAccountReview(userId, profileChanges) {
 
 module.exports = {
   getCurrentUser,
+  getPublicProfile,
   updateProfile,
   updatePreferences,
   requestEmailChange,

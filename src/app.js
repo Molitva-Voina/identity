@@ -12,6 +12,7 @@ const { serviceJwks } = require('./services/service-token-service');
 const authRoutes = require('./api/routes/auth-routes');
 const oauthRoutes = require('./api/routes/oauth-routes');
 const meRoutes = require('./api/routes/me-routes');
+const publicUsersRoutes = require('./api/routes/public-users-routes');
 const adminUsers = require('./api/routes/admin-users-routes');
 const adminReviews = require('./api/routes/admin-reviews-routes');
 const adminRbac = require('./api/routes/admin-rbac-routes');
@@ -71,6 +72,7 @@ if (settings.features.oauth) app.use('/api/v1/auth/oauth', oauthRoutes.authRoute
 app.use('/api/v1/auth', authRoutes);
 if (settings.features.oauth) app.use('/api/v1/me/oauth-accounts', oauthRoutes.meRouter);
 app.use('/api/v1/me', meRoutes);
+app.use('/api/v1/users', publicUsersRoutes);
 app.use('/api/v1/admin/users', adminUsers);
 app.use('/api/v1/admin/account-reviews', adminReviews);
 app.use('/api/v1/admin/auth-events', adminAudit);

@@ -1,5 +1,6 @@
 const { errors } = require('../errors/app-error');
 const { normalizeProfileInput } = require('../utils/security');
+const { moderateUserText } = require('../utils/user-text');
 
 const REQUIRED_FIELDS = Object.freeze({
   LAYPERSON: ['displayName'],
@@ -51,6 +52,9 @@ function prepareProfile(accountKind, input) {
       ? { supervisorPhone: normalizePhone(input.supervisorPhone) }
       : {}),
   });
+  for (const field of ['displayName', 'address', 'churchName', 'churchAddress', 'supervisorName']) {
+    if (typeof normalized[field] === 'string') normalized[field] = moderateUserText(normalized[field], field);
+  }
   if (accountKind === 'CHURCH' && missing(normalized.displayName) && !missing(normalized.churchName)) {
     normalized.displayName = normalized.churchName.trim();
   }
