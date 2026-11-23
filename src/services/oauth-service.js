@@ -190,7 +190,16 @@ function appendFlow(returnUrl, flowCode) {
   return url.toString();
 }
 async function exchangeOAuthFlow(flowCode, input, context) {
-  const flow = await store.take(`oauth:flow:${flowCode}`);
+  const flowKey = `oauth:flow:${flowCode}`;
+  const pendingFlow = await store.get(flowKey);
+  if (!pendingFlow) throw errors.unprocessable('OAUTH_FLOW_INVALID', 'OAuth flow недействителен или истёк');
+  if (pendingFlow.type === 'onboarding') {
+    throw errors.conflict(
+      'OAUTH_REGISTRATION_REQUIRED',
+      `Аккаунт ${providerLabel[pendingFlow.provider] ?? 'социальной сети'} ещё не зарегистрирован`,
+    );
+  }
+  const flow = await store.take(flowKey);
   if (!flow) throw errors.unprocessable('OAUTH_FLOW_INVALID', 'OAuth flow недействителен или истёк');
   if (flow.type === 'linked') return { linked: true, provider: flow.provider };
   if (flow.type !== 'login') throw errors.unprocessable('OAUTH_FLOW_INVALID', 'OAuth flow недействителен или истёк');

@@ -49,3 +49,32 @@ test('OAuth registration context requests fields missing from the provider profi
 
   assert.deepEqual(context.requiredFields, { displayName: true, email: true });
 });
+
+test('OAuth login offers registration without consuming an onboarding flow', async () => {
+  const flowToken = `login-onboarding-${Date.now()}`;
+  await store.set(
+    `oauth:flow:${flowToken}`,
+    {
+      type: 'onboarding',
+      provider: 'vk',
+      profile: {
+        subject: '456',
+        email: 'new-user@example.org',
+        emailVerified: true,
+        displayName: 'Новый пользователь',
+        raw: {},
+      },
+    },
+    60,
+  );
+
+  await assert.rejects(
+    oauth.exchangeOAuthFlow(flowToken, { clientType: 'web' }, {}),
+    (error) => error.statusCode === 409 && error.code === 'OAUTH_REGISTRATION_REQUIRED',
+  );
+
+  assert.deepEqual(await oauth.getOAuthRegistrationContext(flowToken), {
+    provider: 'vk',
+    requiredFields: { displayName: false, email: false },
+  });
+});
