@@ -19,9 +19,14 @@ module.exports = (scope) => async (req, _res, next) => {
       req.auth?.user?.id?.toString() ??
       (scope === 'login' ? '' : req.body?.email?.trim().toLowerCase()) ??
       (refreshToken ? hashToken(refreshToken).slice(0, 32) : '');
-    const count = await store.increment(`rl:${scope}:${req.ip}:${discriminator}`, ttl);
-    const ipCount = scope === 'refresh' ? await store.increment(`rl:${scope}:ip:${req.ip}`, ttl) : count;
-    const perTokenExceeded = scope === 'refresh' && count > 5;
+    const tokenCount = scope === 'refresh' && refreshToken
+      ? await store.increment(`rl:${scope}:${req.ip}:${discriminator}`, ttl)
+      : null;
+    const count = scope === 'refresh'
+      ? await store.increment(`rl:${scope}:ip:${req.ip}`, ttl)
+      : await store.increment(`rl:${scope}:${req.ip}:${discriminator}`, ttl);
+    const ipCount = count;
+    const perTokenExceeded = tokenCount !== null && tokenCount > 5;
     if (ipCount > max || perTokenExceeded) {
       metrics.increment('identity_rate_limit_rejects_total', { scope });
       throw errors.tooMany();

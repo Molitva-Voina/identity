@@ -70,3 +70,17 @@ test('refresh limits allow many independently rotated tokens from one IP', async
   const result = await run({ ip: '127.0.0.1', refreshToken: 'token-b', body: {} });
   assert.equal(result, 'next');
 });
+
+test('refresh without a cookie uses only the broad IP budget', async () => {
+  tokenCount = 999;
+  ipCount = 50;
+  const result = await run({ ip: '127.0.0.1', body: {} });
+  assert.equal(result, 'next');
+  assert.deepEqual(calls, [{ key: 'rl:refresh:ip:127.0.0.1', ttl: 900 }]);
+});
+
+test('refresh without a cookie is still protected by the broad IP budget', async () => {
+  ipCount = 301;
+  const result = await run({ ip: '127.0.0.1', body: {} });
+  assert.equal(result.statusCode, 429);
+});
