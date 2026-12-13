@@ -1,3 +1,4 @@
+const { assertOtherUser } = require('./moderation-policy');
 const prisma = require('../api/models');
 const settings = require('../config/settings');
 const { normalizeEmail } = require('../utils/security');
@@ -110,6 +111,7 @@ async function createUserByAdmin(actorId, input, context) {
   });
 }
 async function updateUserByAdmin(actorId, userId, input) {
+  assertOtherUser(actorId, userId);
   return prisma.$transaction(async (db) => {
     const user = await db.user.findUnique({
       where: { id: userId },
@@ -171,6 +173,7 @@ async function updateUserByAdmin(actorId, userId, input) {
 }
 
 async function changeUserStatus(actorId, userId, status, reason, allowRestore = false) {
+  assertOtherUser(actorId, userId);
   return prisma.$transaction(async (db) => {
     const user = await db.user.findUnique({
       where: { id: userId },
@@ -280,6 +283,7 @@ async function changeUserStatus(actorId, userId, status, reason, allowRestore = 
 }
 const softDeleteUser = (actorId, userId, reason) => changeUserStatus(actorId, userId, 'DELETED', reason);
 async function restoreUser(actorId, userId, reason) {
+  assertOtherUser(actorId, userId);
   const user = await prisma.user.findUnique({ where: { id: userId }, include: { accountReview: true } });
   if (!user || user.status !== 'DELETED')
     throw errors.unprocessable('USER_RESTORE_INVALID', 'Восстановить можно только удалённого пользователя');
@@ -290,6 +294,7 @@ async function restoreUser(actorId, userId, reason) {
   return changeUserStatus(actorId, userId, status, reason, true);
 }
 async function requestUserPasswordReset(actorId, userId, context) {
+  assertOtherUser(actorId, userId);
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user?.email) throw errors.notFound('USER_NOT_FOUND', 'Пользователь не найден');
   await prisma.$transaction(async (db) => {

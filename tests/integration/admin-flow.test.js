@@ -77,29 +77,50 @@ test('admin list, RBAC CRUD and effective role expiry', async () => {
   const role = (await roleResponse.json()).data;
   const replace = await json(`/api/v1/admin/roles/${role.id}/permissions`, 'PUT', { permissionIds: [permission.id] });
   assert.equal(replace.status, 200);
-  const grant = await json(`/api/v1/admin/users/${adminUser.id}/roles`, 'POST', {
+  const target = await prisma.user.create({ data: { email: `target-v2-${Date.now()}@example.org` } });
+  const grant = await json(`/api/v1/admin/users/${target.id}/roles`, 'POST', {
     roleId: role.id,
     expiresAt: new Date(Date.now() + 60000).toISOString(),
   });
   assert.equal(grant.status, 201);
-  assert.ok((await getAuthorizationContext(adminUser.id)).permissions.includes(permissionCode));
-  const revoke = await json(`/api/v1/admin/users/${adminUser.id}/roles/${role.id}`, 'DELETE', {
+  assert.ok((await getAuthorizationContext(target.id)).permissions.includes(permissionCode));
+  const revoke = await json(`/api/v1/admin/users/${target.id}/roles/${role.id}`, 'DELETE', {
     reason: 'integration test complete',
   });
   assert.equal(revoke.status, 200);
   await prisma.userRole.create({
-    data: { userId: adminUser.id, roleId: BigInt(role.id), expiresAt: new Date(Date.now() + 100) },
+    data: { userId: target.id, roleId: BigInt(role.id), expiresAt: new Date(Date.now() + 100) },
   });
   await new Promise((resolve) => setTimeout(resolve, 150));
-  assert.ok(!(await getAuthorizationContext(adminUser.id)).permissions.includes(permissionCode));
+  assert.ok(!(await getAuthorizationContext(target.id)).permissions.includes(permissionCode));
 });
-test('last active admin cannot be blocked', async () => {
-  const response = await json(`/api/v1/admin/users/${adminUser.id}/status`, 'PATCH', {
+test('administrator can view their account and cannot moderate it', async () => {
+  const self = `/api/v1/admin/users/${adminUser.id}`;
+  assert.equal((await json(self)).status, 200);
+  const editor = await prisma.role.findUnique({ where: { code: 'landing_editor' } });
+  assert.equal((await getAuthorizationContext(adminUser.id)).permissions.includes('content.landing.manage'), false);
+  assert.equal((await json(`${self}/roles`, 'POST', { roleId: String(editor.id) })).status, 403);
+  const target = await prisma.user.create({ data: { email: `target-v2-editor-${Date.now()}@example.org` } });
+  assert.equal(
+    (await json(`/api/v1/admin/users/${target.id}/roles`, 'POST', { roleId: String(editor.id) })).status,
+    201,
+  );
+  assert.deepEqual((await getAuthorizationContext(target.id)).permissions, ['content.landing.manage']);
+  const review = await prisma.accountReview.findUnique({ where: { userId: adminUser.id } });
+  const ownDecision = await json(`/api/v1/admin/account-reviews/${review.id}/decision`, 'POST', {
+    decision: 'APPROVE',
+    reason: 'integration check',
+  });
+  assert.equal(ownDecision.status, 403);
+  const assigned = await prisma.userRole.findFirst({ where: { userId: adminUser.id } });
+  assert.equal((await json(`${self}/roles/${assigned.roleId}`, 'DELETE', { reason: 'integration check' })).status, 403);
+  assert.equal((await json(`${self}/sessions`, 'DELETE')).status, 403);
+  const response = await json(`${self}/status`, 'PATCH', {
     status: 'BLOCKED',
     reason: 'must be rejected',
   });
-  assert.equal(response.status, 422);
-  assert.equal((await response.json()).error.code, 'LAST_ADMIN_REQUIRED');
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error.code, 'SELF_MODERATION_FORBIDDEN');
 });
 test('two administrators cannot decide the same review', async () => {
   const email = `clergy-${Date.now()}@example.org`;

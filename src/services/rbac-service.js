@@ -1,3 +1,4 @@
+const { assertOtherUser } = require('./moderation-policy');
 const prisma = require('../api/models');
 const { errors } = require('../errors/app-error');
 const { enqueueIdentityEvent } = require('./outbox-service');
@@ -53,6 +54,7 @@ async function updateRole(actorId, roleId, input) {
           select: { userId: true },
         })
       : [];
+    for (const assignment of assignments) assertOtherUser(actorId, assignment.userId);
     const updated = await db.role.update({ where: { id: roleId }, data: input });
     await record(db, actorId, input.isActive === false ? 'ROLE_DISABLED' : 'ROLE_UPDATED', {
       roleId: roleId.toString(),
@@ -77,13 +79,22 @@ async function replaceRolePermissions(actorId, roleId, permissionIds) {
   return prisma.$transaction(async (db) => {
     const role = await db.role.findUnique({ where: { id: roleId } });
     if (!role) throw errors.notFound('ROLE_NOT_FOUND', 'Роль не найдена');
-    const count = await db.permission.count({ where: { id: { in: permissionIds } } });
-    if (count !== permissionIds.length)
+    const permissions = await db.permission.findMany({ where: { id: { in: permissionIds } }, select: { code: true } });
+    if (
+      role.code === 'landing_editor' ||
+      permissions.some((permission) => permission.code === 'content.landing.manage')
+    )
+      throw errors.forbidden(
+        'LANDING_ROLE_RESERVED',
+        'Право на лендинг назначается через системную роль редактора лендинга',
+      );
+    if (permissions.length !== permissionIds.length)
       throw errors.badRequest('PERMISSION_NOT_FOUND', 'Одно или несколько разрешений не найдены');
     const assignments = await db.userRole.findMany({
       where: { roleId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
       select: { userId: true },
     });
+    for (const assignment of assignments) assertOtherUser(actorId, assignment.userId);
     await db.rolePermission.deleteMany({ where: { roleId } });
     if (permissionIds.length)
       await db.rolePermission.createMany({ data: permissionIds.map((permissionId) => ({ roleId, permissionId })) });
@@ -100,6 +111,7 @@ async function replaceRolePermissions(actorId, roleId, permissionIds) {
   });
 }
 async function grantRole(actorId, userId, roleId, expiresAt) {
+  assertOtherUser(actorId, userId);
   return prisma.$transaction(async (db) => {
     const [user, role] = await Promise.all([
       db.user.findUnique({ where: { id: userId } }),
@@ -118,6 +130,7 @@ async function grantRole(actorId, userId, roleId, expiresAt) {
   });
 }
 async function revokeRole(actorId, userId, roleId, reason) {
+  assertOtherUser(actorId, userId);
   return prisma.$transaction(async (db) => {
     const role = await db.role.findUnique({ where: { id: roleId } });
     const assignment = await db.userRole.findFirst({

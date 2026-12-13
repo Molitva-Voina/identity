@@ -1,3 +1,4 @@
+const { assertOtherUser } = require('../../services/moderation-policy');
 const express = require('express');
 const prisma = require('../models');
 const validators = require('../validators');
@@ -88,6 +89,7 @@ router.delete(
   requirePermission('identity.sessions.revoke_any'),
   validate(validators.userSession),
   async (req, res) => {
+    assertOtherUser(req.auth.user.id, req.validatedParams.userId);
     const session = await prisma.authSession.findFirst({
       where: { id: req.validatedParams.sessionId, userId: BigInt(req.validatedParams.userId) },
     });
@@ -101,6 +103,7 @@ router.delete(
   requirePermission('identity.sessions.revoke_any'),
   validate(validators.userId),
   async (req, res) => {
+    assertOtherUser(req.auth.user.id, req.validatedParams.userId);
     await sessions.revokeAllUserSessions(BigInt(req.validatedParams.userId), req.auth.user, 'admin_revoked_all');
     res.status(204).end();
   },

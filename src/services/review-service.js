@@ -1,3 +1,4 @@
+const { assertOtherUser } = require('./moderation-policy');
 const prisma = require('../api/models');
 const { errors } = require('../errors/app-error');
 const { recordAuthEvent } = require('./audit-service');
@@ -40,6 +41,7 @@ async function decideAccountReview(actorId, reviewId, decision, reason) {
       include: { user: { include: { profile: true } } },
     });
     if (!review) throw errors.notFound('ACCOUNT_REVIEW_NOT_FOUND', 'Проверка не найдена');
+    assertOtherUser(actorId, review.userId);
     if (decision === 'APPROVE') {
       await validateProfile(db, review.user.accountKind, review.user.profile);
     }
