@@ -8,6 +8,9 @@ const objectStore = require('../integrations/object-store');
 const notifications = require('../integrations/notifications');
 const rabbitmq = require('../integrations/rabbitmq-publisher');
 
+const avatarTopics = ['avatar.object-delete', 'media.avatar-delete'];
+const integrationTopics = ['identity.integration-event', 'identity.rabbit-event'];
+
 async function deliverLegacy(outboxEvent, payload) {
   const { topic } = outboxEvent;
   if (topic.startsWith('mail.')) {
@@ -15,7 +18,7 @@ async function deliverLegacy(outboxEvent, payload) {
     metrics.increment('identity_notification_outbox_deliveries_total', { result: 'accepted' });
     return;
   }
-  if (topic === 'avatar.object-delete' || topic === 'media.avatar-delete') {
+  if (avatarTopics.includes(topic)) {
     const referenced = await prisma.userProfile.count({ where: { avatarStorageKey: payload.storageKey } });
     if (referenced) {
       logger.warn({ topic, storageKey: payload.storageKey }, 'Avatar object deletion skipped because it is referenced');
@@ -119,10 +122,21 @@ function mapPrayerEvent(envelope) {
   return type ? { ...base, type } : null;
 }
 
-async function processLegacy(now) {
+async function processLegacy(topic) {
+  const now = new Date();
+  const stale = new Date(now.getTime() - settings.identityEvents.leaseSeconds * 1000);
+  await prisma.outboxEvent.updateMany({
+    where: {
+      topic,
+      status: 'PROCESSING',
+      lockedAt: { lt: stale },
+    },
+    data: { status: 'FAILED', lockedAt: null, availableAt: now, lastError: 'stale_processing_lock' },
+  });
+
   const candidates = await prisma.outboxEvent.findMany({
     where: {
-      topic: { notIn: ['identity.integration-event', 'identity.rabbit-event'] },
+      topic,
       status: { in: ['PENDING', 'FAILED'] },
       availableAt: { lte: now },
     },
@@ -131,14 +145,16 @@ async function processLegacy(now) {
   });
   for (const item of candidates) {
     const claimed = await prisma.outboxEvent.updateMany({
-      where: { id: item.id, status: item.status },
+      where: { id: item.id, status: item.status, attempts: item.attempts },
       data: { status: 'PROCESSING', lockedAt: new Date(), attempts: { increment: 1 } },
     });
     if (!claimed.count) continue;
+    // The attempt number is incremented atomically and never reused for this id.
+    const lease = { id: item.id, status: 'PROCESSING', attempts: item.attempts + 1 };
     try {
       await deliverLegacy(item, decrypt(item.payload));
-      await prisma.outboxEvent.update({
-        where: { id: item.id },
+      await prisma.outboxEvent.updateMany({
+        where: lease,
         data: { status: 'SENT', sentAt: new Date(), lockedAt: null, lastError: null },
       });
     } catch (err) {
@@ -146,8 +162,8 @@ async function processLegacy(now) {
         metrics.increment('identity_notification_outbox_deliveries_total', { result: 'retry' });
       }
       const delay = Math.min(3600, 2 ** Math.min(item.attempts + 1, 10));
-      await prisma.outboxEvent.update({
-        where: { id: item.id },
+      await prisma.outboxEvent.updateMany({
+        where: lease,
         data: {
           status: 'FAILED',
           lockedAt: null,
@@ -165,13 +181,13 @@ async function syncEventStatus(eventId) {
     select: { status: true, lastError: true },
   });
   if (deliveries.length && deliveries.every((item) => item.status === 'SENT'))
-    await prisma.outboxEvent.update({
-      where: { id: eventId },
+    await prisma.outboxEvent.updateMany({
+      where: { id: eventId, status: { not: 'SENT' } },
       data: { status: 'SENT', sentAt: new Date(), lockedAt: null, lastError: null },
     });
   else
-    await prisma.outboxEvent.update({
-      where: { id: eventId },
+    await prisma.outboxEvent.updateMany({
+      where: { id: eventId, status: { not: 'SENT' } },
       data: {
         status: 'FAILED',
         lockedAt: null,
@@ -180,7 +196,14 @@ async function syncEventStatus(eventId) {
     });
 }
 
-async function processIntegration(now) {
+async function processIntegration() {
+  const now = new Date();
+  const stale = new Date(now.getTime() - settings.identityEvents.leaseSeconds * 1000);
+  await prisma.outboxDelivery.updateMany({
+    where: { status: 'PROCESSING', lockedAt: { lt: stale } },
+    data: { status: 'FAILED', lockedAt: null, availableAt: now, lastError: 'stale_processing_lock' },
+  });
+
   const candidates = await prisma.outboxDelivery.findMany({
     where: {
       status: { in: ['PENDING', 'FAILED'] },
@@ -197,10 +220,13 @@ async function processIntegration(now) {
       data: { status: 'PROCESSING', lockedAt: new Date(), attempts: { increment: 1 } },
     });
     if (!claimed.count) continue;
+    // The attempt number is incremented atomically and never reused for this id.
+    const lease = { id: item.id, status: 'PROCESSING', attempts: item.attempts + 1 };
+    let settled;
     try {
       await deliverIntegration(item);
-      await prisma.outboxDelivery.update({
-        where: { id: item.id },
+      settled = await prisma.outboxDelivery.updateMany({
+        where: lease,
         data: { status: 'SENT', sentAt: new Date(), lockedAt: null, lastError: null },
       });
     } catch (err) {
@@ -209,8 +235,8 @@ async function processIntegration(now) {
         sink: item.sink,
       });
       const delay = Math.min(3600, 2 ** Math.min(item.attempts + 1, 10));
-      await prisma.outboxDelivery.update({
-        where: { id: item.id },
+      settled = await prisma.outboxDelivery.updateMany({
+        where: lease,
         data: {
           status: 'FAILED',
           lockedAt: null,
@@ -219,26 +245,28 @@ async function processIntegration(now) {
         },
       });
     }
-    await syncEventStatus(item.eventId);
+    if (settled.count) await syncEventStatus(item.eventId);
   }
 }
 
-async function processOutbox() {
-  const now = new Date();
-  const stale = new Date(now.getTime() - settings.identityEvents.leaseSeconds * 1000);
-  await prisma.outboxEvent.updateMany({
-    where: {
-      topic: { notIn: ['identity.integration-event', 'identity.rabbit-event'] },
-      status: 'PROCESSING',
-      lockedAt: { lt: stale },
-    },
-    data: { status: 'FAILED', lockedAt: null, availableAt: now, lastError: 'stale_processing_lock' },
-  });
-  await prisma.outboxDelivery.updateMany({
-    where: { status: 'PROCESSING', lockedAt: { lt: stale } },
-    data: { status: 'FAILED', lockedAt: null, availableAt: now, lastError: 'stale_processing_lock' },
-  });
-  await processLegacy(now);
-  await processIntegration(now);
+// Separate claim limits and leases keep object storage off the mail and event paths.
+function processAvatarDeletes() {
+  return processLegacy({ in: avatarTopics });
 }
-module.exports = { processOutbox, deliverIntegration, mapCommunityEvent, mapPrayerEvent };
+
+function processMail() {
+  return processLegacy({ notIn: [...integrationTopics, ...avatarTopics] });
+}
+
+async function processOutbox() {
+  await Promise.all([processMail(), processAvatarDeletes(), processIntegration()]);
+}
+module.exports = {
+  processOutbox,
+  processMail,
+  processAvatarDeletes,
+  processIntegration,
+  deliverIntegration,
+  mapCommunityEvent,
+  mapPrayerEvent,
+};

@@ -113,9 +113,8 @@ async function deleteObject(key) {
   return internal().send(new DeleteObjectCommand({ Bucket: settings.s3.bucket, Key: key }), requestOptions());
 }
 
-async function listObjects(prefix) {
+async function* listObjects(prefix) {
   assertConfigured();
-  const objects = [];
   let ContinuationToken;
   do {
     const result = await internal().send(
@@ -127,10 +126,9 @@ async function listObjects(prefix) {
       }),
       requestOptions(),
     );
-    objects.push(...(result.Contents ?? []));
+    yield result.Contents ?? [];
     ContinuationToken = result.IsTruncated ? result.NextContinuationToken : undefined;
   } while (ContinuationToken);
-  return objects;
 }
 
 const listStagingObjects = () => listObjects('avatar-staging/');

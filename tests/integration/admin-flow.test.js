@@ -106,6 +106,11 @@ test('administrator can view their account and cannot moderate it', async () => 
     201,
   );
   assert.deepEqual((await getAuthorizationContext(target.id)).permissions, ['content.landing.manage']);
+  const revoked = await json(`/api/v1/admin/users/${target.id}/roles/${editor.id}`, 'DELETE', {
+    reason: 'Finish landing permission check',
+  });
+  assert.equal(revoked.status, 200);
+  assert.ok(!(await getAuthorizationContext(target.id)).permissions.includes('content.landing.manage'));
   const review = await prisma.accountReview.findUnique({ where: { userId: adminUser.id } });
   const ownDecision = await json(`/api/v1/admin/account-reviews/${review.id}/decision`, 'POST', {
     decision: 'APPROVE',

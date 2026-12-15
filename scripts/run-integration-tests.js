@@ -18,6 +18,8 @@ const result = spawnSync(
   [
     '--test',
     '--test-concurrency=1',
+    ...(process.env.TEST_REDIS_URL ? ['tests/integration/redis-store.test.js'] : []),
+    'tests/integration/jobs.test.js',
     'tests/integration/admin-flow.test.js',
     'tests/integration/auth-flow.test.js',
     'tests/integration/avatar-flow.test.js',

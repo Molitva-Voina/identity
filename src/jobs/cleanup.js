@@ -4,7 +4,7 @@ const { enqueue, enqueueIdentityEvent } = require('../services/outbox-service');
 const settings = require('../config/settings');
 const objectStore = require('../integrations/object-store');
 const metrics = require('../services/metrics-service');
-async function cleanupExpired() {
+async function expireSessions() {
   const now = new Date();
   await prisma.$transaction(async (db) => {
     await db.actionToken.updateMany({
@@ -26,6 +26,13 @@ async function cleanupExpired() {
         data: { revokedAt: now },
       });
     }
+    const retention = new Date(now.getTime() - 180 * 86400 * 1000);
+    await db.authSession.deleteMany({ where: { status: { not: 'ACTIVE' }, createdAt: { lt: retention } } });
+  });
+}
+async function expireRoles() {
+  const now = new Date();
+  await prisma.$transaction(async (db) => {
     const expiredRoles = await db.userRole.findMany({
       where: { revokedAt: null, expiresAt: { lte: now } },
       select: { id: true, userId: true, roleId: true },
@@ -47,9 +54,11 @@ async function cleanupExpired() {
         await enqueueIdentityEvent(db, assignment.userId, 'account.permissions_changed', { reason: 'role_expired' });
       }
     }
-    const retention = new Date(now.getTime() - 180 * 86400 * 1000);
-    await db.authSession.deleteMany({ where: { status: { not: 'ACTIVE' }, createdAt: { lt: retention } } });
-
+  });
+}
+async function expireUploads() {
+  const now = new Date();
+  await prisma.$transaction(async (db) => {
     const expiredUploads = await db.avatarUpload.findMany({
       where: { status: 'PENDING', expiresAt: { lte: now } },
       select: { id: true, stagingStorageKey: true },
@@ -73,43 +82,43 @@ async function cleanupExpired() {
       where: { status: { in: ['COMMITTED', 'EXPIRED', 'REJECTED'] }, createdAt: { lt: avatarAuditRetention } },
     });
   });
+}
 
-  if (objectStore.configured()) {
-    const stagingCutoff = new Date(now.getTime() - settings.avatar.stagingRetentionHours * 60 * 60 * 1000);
-    const staleObjects = (await objectStore.listStagingObjects()).filter(
-      (item) => item.Key && item.LastModified && item.LastModified < stagingCutoff,
-    );
-    let orphanCount = 0;
-    for (const item of staleObjects) {
-      const [session, referenced] = await Promise.all([
-        prisma.avatarUpload.findUnique({ where: { stagingStorageKey: item.Key }, select: { id: true } }),
-        prisma.userProfile.count({ where: { avatarStorageKey: item.Key } }),
+async function auditAvatars() {
+  if (!objectStore.configured()) return;
+  const cutoff = new Date(Date.now() - settings.avatar.stagingRetentionHours * 3600000);
+  for (const [kind, pages, field] of [
+    ['staging', objectStore.listStagingObjects(), 'stagingStorageKey'],
+    ['canonical', objectStore.listCanonicalObjects(), 'finalStorageKey'],
+  ]) {
+    for await (const page of pages) {
+      const keys = page
+        .filter((item) => item.Key && item.LastModified && item.LastModified < cutoff)
+        .map((item) => item.Key);
+      if (!keys.length) continue;
+      const [profiles, uploads] = await Promise.all([
+        prisma.userProfile.findMany({ where: { avatarStorageKey: { in: keys } }, select: { avatarStorageKey: true } }),
+        prisma.avatarUpload.findMany({
+          where: { [field]: { in: keys }, ...(kind === 'canonical' ? { status: 'COMMITTED' } : {}) },
+          select: { [field]: true },
+        }),
       ]);
-      if (session || referenced) continue;
-      await prisma.$transaction((db) =>
-        enqueue(db, 'avatar.object-delete', { storageKey: item.Key, reason: 'orphaned_staging' }),
-      );
-      orphanCount += 1;
+      const used = new Set([...profiles.map((row) => row.avatarStorageKey), ...uploads.map((row) => row[field])]);
+      let count = 0;
+      for (const storageKey of keys) {
+        if (used.has(storageKey)) continue;
+        await prisma.$transaction((db) =>
+          enqueue(db, 'avatar.object-delete', { storageKey, reason: `orphaned_${kind}` }),
+        );
+        count += 1;
+      }
+      metrics.increment(`identity_avatar_orphan_${kind}_detected_total`, {}, count);
     }
-    metrics.increment('identity_avatar_orphan_staging_detected_total', {}, orphanCount);
-
-    const canonicalCutoff = new Date(now.getTime() - settings.avatar.stagingRetentionHours * 60 * 60 * 1000);
-    const staleCanonicalObjects = (await objectStore.listCanonicalObjects()).filter(
-      (item) => item.Key && item.LastModified && item.LastModified < canonicalCutoff,
-    );
-    let canonicalOrphanCount = 0;
-    for (const item of staleCanonicalObjects) {
-      const [profileReference, committedSession] = await Promise.all([
-        prisma.userProfile.count({ where: { avatarStorageKey: item.Key } }),
-        prisma.avatarUpload.count({ where: { finalStorageKey: item.Key, status: 'COMMITTED' } }),
-      ]);
-      if (profileReference || committedSession) continue;
-      await prisma.$transaction((db) =>
-        enqueue(db, 'avatar.object-delete', { storageKey: item.Key, reason: 'orphaned_canonical' }),
-      );
-      canonicalOrphanCount += 1;
-    }
-    metrics.increment('identity_avatar_orphan_canonical_detected_total', {}, canonicalOrphanCount);
   }
 }
-module.exports = { cleanupExpired };
+
+async function cleanupExpired() {
+  await Promise.all([expireSessions(), expireRoles(), expireUploads()]);
+  await auditAvatars();
+}
+module.exports = { cleanupExpired, expireSessions, expireRoles, expireUploads, auditAvatars };

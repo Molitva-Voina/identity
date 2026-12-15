@@ -35,6 +35,7 @@ model User {
 
   @@index([status, createdAt(sort: Desc)], map: "idx_identity_users_status_created")
   @@index([accountKind, status], map: "idx_identity_users_kind_status")
+  @@index([status, accountKind, id], map: "idx_identity_reviewers_status_kind")
   @@map("users")
   @@schema("identity")
 }

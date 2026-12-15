@@ -197,8 +197,20 @@ test('all v2 permissions and system-role backfills exist', async () => {
     },
   });
   assert.equal(newCodes, 26);
-  const adminRole = await prisma.role.findUnique({ where: { code: 'admin' }, include: { permissions: true } });
-  assert.equal(adminRole.permissions.length, await prisma.permission.count());
+  const permissionsOf = async (code) => {
+    const role = await prisma.role.findUniqueOrThrow({
+      where: { code },
+      include: { permissions: { include: { permission: true } } },
+    });
+    return role.permissions.map((link) => link.permission.code).sort();
+  };
+  const landing = 'content.landing.manage';
+  const adminCodes = await permissionsOf('admin');
+  const expected = await prisma.permission.findMany({ where: { code: { not: landing } }, select: { code: true } });
+  assert.deepEqual(adminCodes, expected.map((p) => p.code).sort());
+  assert.ok(adminCodes.includes('identity.roles.manage'));
+  assert.ok(!adminCodes.includes(landing));
+  assert.deepEqual(await permissionsOf('landing_editor'), [landing]);
   const contentModeratorRole = await prisma.role.findUnique({
     where: { code: 'content_moderator' },
     include: { permissions: { include: { permission: true } } },

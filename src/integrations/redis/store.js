@@ -1,102 +1,53 @@
-const net = require('node:net');
-const tls = require('node:tls');
+const Redis = require('ioredis');
 const settings = require('../../config/settings');
 const memory = new Map();
-const cleanup = (key) => {
+const maxKeys = 10000;
+function cleanup(key) {
   const item = memory.get(key);
   if (item && item.expiresAt <= Date.now()) memory.delete(key);
-};
-const encode = (parts) =>
-  Buffer.from(
-    `*${parts.length}\r\n${parts
-      .map((part) => {
-        const value = String(part);
-        return `$${Buffer.byteLength(value)}\r\n${value}\r\n`;
-      })
-      .join('')}`,
-  );
-function parse(buffer, offset = 0) {
-  const end = buffer.indexOf('\r\n', offset);
-  if (end < 0) return null;
-  const type = String.fromCharCode(buffer[offset]);
-  const head = buffer.subarray(offset + 1, end).toString();
-  if (type === '+' || type === ':') return { value: type === ':' ? Number(head) : head, offset: end + 2 };
-  if (type === '-') throw new Error(head);
-  if (type === '$') {
-    const length = Number(head);
-    if (length === -1) return { value: null, offset: end + 2 };
-    const final = end + 2 + length + 2;
-    if (buffer.length < final) return null;
-    return { value: buffer.subarray(end + 2, end + 2 + length).toString(), offset: final };
-  }
-  if (type === '*') {
-    const count = Number(head);
-    const values = [];
-    let cursor = end + 2;
-    for (let i = 0; i < count; i += 1) {
-      const parsed = parse(buffer, cursor);
-      if (!parsed) return null;
-      values.push(parsed.value);
-      cursor = parsed.offset;
-    }
-    return { value: values, offset: cursor };
-  }
-  throw new Error('Unsupported Redis response');
 }
+function store(key, item) {
+  if (!memory.has(key) && memory.size >= maxKeys) {
+    for (const candidate of memory.keys()) cleanup(candidate);
+    if (memory.size >= maxKeys) throw new Error('Memory store capacity reached');
+  }
+  memory.set(key, item);
+}
+let client;
+let pending = 0;
 async function command(...parts) {
-  const url = new URL(settings.redis.url);
-  const socketFactory = url.protocol === 'rediss:' ? tls.connect : net.connect;
-  const commands = [];
-  if (url.password)
-    commands.push([
-      'AUTH',
-      ...(url.username ? [decodeURIComponent(url.username)] : []),
-      decodeURIComponent(url.password),
-    ]);
-  const database = url.pathname.slice(1);
-  if (database && database !== '0') commands.push(['SELECT', database]);
-  commands.push(parts);
-  return new Promise((resolve, reject) => {
-    const socket = socketFactory({
-      host: url.hostname,
-      port: Number(url.port || 6379),
-      servername: url.protocol === 'rediss:' ? url.hostname : undefined,
-    });
-    let buffer = Buffer.alloc(0);
-    let expected = commands.length;
-    const values = [];
-    const timeout = setTimeout(() => socket.destroy(new Error('Redis timeout')), 3000);
-    socket.on('connect', () => commands.forEach((item) => socket.write(encode(item))));
-    socket.on('data', (chunk) => {
-      buffer = Buffer.concat([buffer, chunk]);
-      try {
-        while (values.length < expected) {
-          const parsed = parse(buffer);
-          if (!parsed) break;
-          values.push(parsed.value);
-          buffer = buffer.subarray(parsed.offset);
-        }
-        if (values.length === expected) {
-          clearTimeout(timeout);
-          socket.end();
-          resolve(values.at(-1));
-        }
-      } catch (err) {
-        socket.destroy(err);
-      }
-    });
-    socket.on('error', (err) => {
-      clearTimeout(timeout);
-      reject(err);
-    });
+  client ??= new Redis(settings.redis.url, {
+    lazyConnect: true,
+    connectTimeout: 3000,
+    commandTimeout: 3000,
+    maxRetriesPerRequest: 0,
+    autoResendUnfulfilledCommands: false,
+    retryStrategy: () => null,
   });
+  const active = client;
+  if (active.status === 'end') {
+    client = null;
+    return command(...parts);
+  }
+  if (pending >= 256) throw new Error('Redis queue full');
+  pending++;
+  try {
+    return await active.call(...parts);
+  } finally {
+    pending--;
+  }
 }
+const counterScript = `
+  local value = redis.call('INCR', KEYS[1])
+  if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+  return value
+`;
 async function set(key, value, ttlSeconds) {
   if (settings.redis.url) {
     await command('SET', key, JSON.stringify(value), 'EX', ttlSeconds);
     return;
   }
-  memory.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+  store(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
 }
 async function take(key) {
   if (settings.redis.url) {
@@ -118,14 +69,13 @@ async function get(key) {
 }
 async function increment(key, ttlSeconds) {
   if (settings.redis.url) {
-    const value = await command('INCR', key);
-    if (value === 1) await command('EXPIRE', key, ttlSeconds);
-    return value;
+    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds <= 0) throw new Error('Invalid counter lifetime');
+    return command('EVAL', counterScript, 1, key, ttlSeconds);
   }
   cleanup(key);
   const item = memory.get(key);
   const value = Number(item?.value ?? 0) + 1;
-  memory.set(key, { value, expiresAt: item?.expiresAt ?? Date.now() + ttlSeconds * 1000 });
+  store(key, { value, expiresAt: item?.expiresAt ?? Date.now() + ttlSeconds * 1000 });
   return value;
 }
 async function ready() {
@@ -136,5 +86,8 @@ async function ready() {
     return false;
   }
 }
-async function close() {}
+async function close() {
+  client?.disconnect();
+  client = null;
+}
 module.exports = { set, get, take, increment, ready, close };

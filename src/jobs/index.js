@@ -1,23 +1,40 @@
 const settings = require('../config/settings');
 const { logger } = require('../config/logger');
-const { cleanupExpired } = require('./cleanup');
-const { processOutbox } = require('./outbox');
+const { expireSessions, expireRoles, expireUploads, auditAvatars } = require('./cleanup');
+const { processMail, processAvatarDeletes, processIntegration } = require('./outbox');
 const { version: appVersion } = require('../../package.json');
+const metrics = require('../services/metrics-service');
 let timer;
-let activeRun;
-async function run() {
-  if (activeRun) return activeRun;
-  activeRun = (async () => {
-    try {
-      await cleanupExpired();
-      await processOutbox();
-    } catch (err) {
-      logger.error({ err }, 'Background job failed');
-    } finally {
-      activeRun = undefined;
-    }
-  })();
-  return activeRun;
+const running = new Map();
+
+function schedule(task) {
+  if (running.has(task)) return running.get(task);
+  const job = task.name;
+  const active = Promise.resolve()
+    .then(task)
+    .then(
+      () => metrics.increment('identity_background_jobs_total', { job, outcome: 'success' }),
+      (err) => {
+        metrics.increment('identity_background_jobs_total', { job, outcome: 'failure' });
+        logger.error({ err, job }, 'Background job failed');
+      },
+    )
+    .finally(() => running.delete(task));
+  running.set(task, active);
+  return active;
+}
+function run() {
+  return Promise.all(
+    [
+      processMail,
+      processIntegration,
+      processAvatarDeletes,
+      expireSessions,
+      expireRoles,
+      expireUploads,
+      auditAvatars,
+    ].map(schedule),
+  );
 }
 function startJobs() {
   if (timer) return;
@@ -36,6 +53,6 @@ function startJobs() {
 async function stopJobs() {
   if (timer) clearInterval(timer);
   timer = null;
-  await activeRun;
+  await Promise.all(running.values());
 }
 module.exports = { startJobs, stopJobs, run };
