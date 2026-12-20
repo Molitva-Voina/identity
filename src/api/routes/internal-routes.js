@@ -1,5 +1,6 @@
 const express = require('express');
 const prisma = require('../models');
+const { searchCommunityFounders } = require('../../services/user-service');
 const validators = require('../validators');
 const validate = require('../../middleware/validate-request');
 const { requireServiceAuth, requireServiceScope } = require('../../middleware/auth');
@@ -106,6 +107,13 @@ router.post(
     const data = await Promise.all(req.body.userIds.map((id) => contextFor(BigInt(id))));
     res.json(success(req, data.filter(Boolean)));
   },
+);
+
+router.get(
+  '/users/community-founders',
+  requireServiceScope('identity.users.context.read'),
+  validate(validators.communityFounders),
+  async (req, res) => res.json(success(req, await searchCommunityFounders(req.validatedQuery))),
 );
 
 router.get(

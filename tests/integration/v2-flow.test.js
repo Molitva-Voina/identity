@@ -197,8 +197,20 @@ test('all v2 permissions and system-role backfills exist', async () => {
     },
   });
   assert.equal(newCodes, 26);
-  const adminRole = await prisma.role.findUnique({ where: { code: 'admin' }, include: { permissions: true } });
-  assert.equal(adminRole.permissions.length, await prisma.permission.count());
+  const permissionsOf = async (code) => {
+    const role = await prisma.role.findUniqueOrThrow({
+      where: { code },
+      include: { permissions: { include: { permission: true } } },
+    });
+    return role.permissions.map((link) => link.permission.code).sort();
+  };
+  const landing = 'content.landing.manage';
+  const adminCodes = await permissionsOf('admin');
+  const expected = await prisma.permission.findMany({ where: { code: { not: landing } }, select: { code: true } });
+  assert.deepEqual(adminCodes, expected.map((p) => p.code).sort());
+  assert.ok(adminCodes.includes('identity.roles.manage'));
+  assert.ok(!adminCodes.includes(landing));
+  assert.deepEqual(await permissionsOf('landing_editor'), [landing]);
   const contentModeratorRole = await prisma.role.findUnique({
     where: { code: 'content_moderator' },
     include: { permissions: { include: { permission: true } } },
@@ -272,4 +284,38 @@ test('state versions increase and Prayer/Community delivery retry independently'
     prayerRequests.slice(-4).map((item) => item.type),
     ['account.blocked', 'account.unblocked', 'account.deleted', 'account.restored'],
   );
+});
+
+test('community founder lookup restricts matches to public names of active clergy and churches', async (t) => {
+  const marker = 'Покров_' + Date.now();
+  const path = '/internal/v1/users/community-founders?q=' + encodeURIComponent(marker.toLowerCase());
+  assert.equal((await fetch(base + path)).status, 401);
+  const created = [];
+  t.after(() => prisma.user.deleteMany({ where: { id: { in: created } } }));
+  for (const [accountKind, status, displayName] of [
+    ['CLERGY', 'ACTIVE', marker],
+    ['CHURCH', 'ACTIVE', 'Приход'],
+    ['LAYPERSON', 'ACTIVE', marker],
+    ['CLERGY', 'BLOCKED', marker],
+    ['CLERGY', 'ACTIVE', marker.replace('_', 'а')],
+  ]) {
+    const user = await prisma.user.create({
+      data: {
+        accountKind,
+        status,
+        blockedAt: status === 'BLOCKED' ? new Date() : null,
+        profile: { create: { displayName, churchName: accountKind === 'CHURCH' ? 'Храм ' + marker : null } },
+      },
+    });
+    created.push(user.id);
+  }
+  const response = await get(path);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data, {
+    items: [
+      { id: String(created[0]), name: marker },
+      { id: String(created[1]), name: 'Храм ' + marker },
+    ],
+    nextCursor: null,
+  });
 });

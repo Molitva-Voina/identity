@@ -29,6 +29,32 @@ async function getCurrentUser(userId, restricted = false) {
     };
   return { ...user, profile, ...authorization };
 }
+async function searchCommunityFounders({ q, after }) {
+  const limit = 200;
+  const contains = { contains: q.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' };
+  const rows = await prisma.user.findMany({
+    where: {
+      ...(after ? { id: { gt: BigInt(after) } } : {}),
+      status: 'ACTIVE',
+      accountKind: { in: ['CLERGY', 'CHURCH'] },
+      profile: { is: { OR: [{ displayName: contains }, { churchName: contains }] } },
+    },
+    select: { id: true, accountKind: true, profile: { select: { displayName: true, churchName: true } } },
+    orderBy: { id: 'asc' },
+    take: limit + 1,
+  });
+  const term = q.toLocaleLowerCase('ru');
+  const items = rows.slice(0, limit).map(({ id, accountKind, profile }) => {
+    const { displayName, churchName } = profile;
+    let name = displayName;
+    if (churchName && !displayName.toLocaleLowerCase('ru').includes(term)) {
+      name = accountKind === 'CHURCH' ? churchName : `${displayName} (${churchName})`;
+    }
+    return { id: String(id), name };
+  });
+  return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
+}
+
 async function getPublicProfile(userId) {
   const user = await prisma.user.findFirst({
     where: { id: userId, status: 'ACTIVE' },
@@ -209,6 +235,7 @@ async function resubmitAccountReview(userId, profileChanges) {
 
 module.exports = {
   getCurrentUser,
+  searchCommunityFounders,
   getPublicProfile,
   updateProfile,
   updatePreferences,

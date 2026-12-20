@@ -716,6 +716,17 @@ paths:
           '404': { $ref: '#/components/responses/Error' },
           '503': { $ref: '#/components/responses/Error' },
         }
+  /internal/v1/users/community-founders:
+    get:
+      tags: [Internal]
+      operationId: searchCommunityFounders
+      description: Requires identity.users.context.read. Returns matching public names for active clergy and church accounts.
+      security: [serviceAuth: []]
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { name: after, in: query, schema: { type: string, pattern: '^[0-9]+$' } }
+      responses:
+        '200': { description: Matching identifiers and public names with nextCursor }
   /internal/v1/users/context/batch:
     post:
       tags: [Internal]

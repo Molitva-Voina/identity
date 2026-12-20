@@ -302,6 +302,11 @@ module.exports = {
   eventId: schema(empty, Joi.object({ eventId: id.required() })),
   introspect: schema(Joi.object({ token: Joi.string().required() })),
   batchContext: schema(Joi.object({ userIds: Joi.array().items(id).min(1).max(100).unique().required() })),
+  communityFounders: schema(
+    empty,
+    empty,
+    Joi.object({ q: Joi.string().trim().min(1).max(100).required(), after: id.max(19) }),
+  ),
   prayerReviewers: schema(
     empty,
     empty,
